@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+.env.local
+.next
+next-env.d.ts
+*.tsbuildinfo
