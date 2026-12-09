@@ -17,7 +17,9 @@ import { LoginPage } from "./components/pages/LoginPage";
 import { FSCPPage } from "./components/pages/FSCPPage";
 import { FSCPUploadHistoryPage } from "./components/pages/fscp/FSCPUploadHistoryPage";
 import { UserProfile } from "./components/UserProfile";
-import { TransactionHubPage } from "./components/pages/TransactionHubPage";
+import { AROverviewPage } from "./ar/AROverviewPage";
+import { AROpenItemsPage } from "./ar/AROpenItemsPage";
+import { ARCustomersPage } from "./ar/ARCustomersPage";
 import { PODetailPage } from "./components/pages/PODetailPage";
 import { VendorDetailPage } from "./components/pages/VendorDetailPage";
 import { BillDetailPage } from "./components/pages/BillDetailPage";
@@ -81,7 +83,9 @@ const pageTitles: Record<string, string> = {
   "Internal Plan": "Internal Plan",
   RFQ: "RFQ",
   "Accounts Payable": "Accounts Payable",
-  "Accounts Receivable": "Accounts Receivable",
+  "AR Overview": "Overview",
+  "AR Open Items": "Open Items",
+  Customer: "Customer",
   Cockpit: "Financial Statement Close Process",
   "Upload History": "Upload History",
 };
@@ -411,8 +415,12 @@ export default function App() {
         return <RFQPage />;
       case "Inbox":
         return <InboxPage items={inboxItems} setItems={setInboxItems} onNavigate={handleNavigate} />;
-      case "Accounts Receivable":
-        return <TransactionHubPage />;
+      case "AR Overview":
+        return <AROverviewPage />;
+      case "AR Open Items":
+        return <AROpenItemsPage />;
+      case "Customer":
+        return <ARCustomersPage />;
       case "Approvals":
         return <ApprovalsPage />;
       case "Cockpit":
@@ -457,7 +465,6 @@ export default function App() {
     }
   }
   const isListPage = ["Organization", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Upload History"].includes(active);
-  const hasOwnHeader = active === "Accounts Receivable";
 
   return (
     <PanelContext.Provider value={{ 
@@ -513,7 +520,7 @@ export default function App() {
               <h1 style={{ fontSize: 15, fontWeight: 600, color: "var(--foreground)", letterSpacing: "-0.01em" }}>
                 {pageTitles[active]}
               </h1>
-              {["Overview", "Inbox", "Accounts Receivable", "Approvals", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Cockpit", "Upload History"].includes(active) && (
+              {["Overview", "Inbox", "AR Overview", "AR Open Items", "Customer", "Approvals", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Cockpit", "Upload History"].includes(active) && (
                 <>
                   <span style={{ color: "var(--border)", fontSize: 18 }}>/</span>
                   <CompanySwitch />
@@ -552,7 +559,7 @@ export default function App() {
           <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
             {dockPosition === "left" ? (
               <>
-                {active !== "Accounts Receivable" && (
+                {true && (
                   <AIWorkspace 
                     onNavigate={handleNavigate} 
                     hasHeaderOffset={false} 
@@ -570,7 +577,7 @@ export default function App() {
                 <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
                   {renderContent()}
                 </div>
-                {active !== "Accounts Receivable" && (
+                {true && (
                   <AIWorkspace 
                     onNavigate={handleNavigate} 
                     hasHeaderOffset={false} 

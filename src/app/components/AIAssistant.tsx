@@ -1594,6 +1594,9 @@ function getPageConfig(page: string): PageConfig {
         ]
       };
     case "Accounts Receivable":
+    case "AR Overview":
+    case "AR Open Items":
+    case "Customer":
       return {
         subtitle: "Receivables Intelligence • Finance Assistant",
         welcome: "Hi! I'm your Accounts Receivable AI Copilot. I can help track collections, outstanding invoices, payment predictions, and customer balances.",

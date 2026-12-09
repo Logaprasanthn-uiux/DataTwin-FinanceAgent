@@ -21,6 +21,7 @@ import {
   PieChart,
   FileSpreadsheet,
   FileSearch,
+  Users,
 } from "lucide-react";
 import { InboxItem, InboxItemType } from "./pages/InboxPage";
 
@@ -33,6 +34,7 @@ const mainNav = [
 const documentsNav = [
   { icon: Building2, label: "Organization" },
   { icon: Store, label: "Vendor" },
+  { icon: Users, label: "Customer" },
   { icon: ShoppingCart, label: "Purchase Order" },
   { icon: Receipt, label: "Bill" },
   { icon: Package, label: "Item" },
@@ -47,7 +49,11 @@ const financeNav = [
 
 const operationsNav = [
   { icon: CheckCircle2, label: "Accounts Payable" },
-  { icon: Activity, label: "Accounts Receivable" },
+];
+
+const arNav = [
+  { label: "Overview", key: "AR Overview" },
+  { label: "Open Items", key: "AR Open Items" },
 ];
 
 const fscpNav = [
@@ -69,6 +75,8 @@ export function Sidebar({ dark, onToggleDark, active, onSetActive, inboxItems, s
   const [isCollapsed, setIsCollapsed] = useState(() => {
     return sessionStorage.getItem("sidebarCollapsed") === "true";
   });
+
+  const [arOpen, setArOpen] = useState(true);
 
   const toggleCollapse = () => {
     setIsCollapsed(prev => {
@@ -278,6 +286,63 @@ export function Sidebar({ dark, onToggleDark, active, onSetActive, inboxItems, s
             </button>
           );
         })}
+
+        {/* Accounts Receivable group */}
+        {(() => {
+          const groupActive = arNav.some((c) => c.key === active);
+          const open = arOpen || groupActive;
+          return (
+            <>
+              <button
+                onClick={() => {
+                  if (isCollapsed) { onSetActive("AR Overview"); return; }
+                  setArOpen((o) => !o);
+                }}
+                className="flex items-center w-full rounded transition-colors"
+                title={isCollapsed ? "Accounts Receivable" : undefined}
+                style={{
+                  height: 34,
+                  paddingLeft: isCollapsed ? 0 : 12,
+                  paddingRight: isCollapsed ? 0 : 12,
+                  justifyContent: isCollapsed ? "center" : "flex-start",
+                  background: groupActive && isCollapsed ? "var(--sidebar-accent)" : "transparent",
+                  color: groupActive ? "var(--sidebar-accent-foreground)" : "var(--sidebar-foreground)",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                <Activity size={15} strokeWidth={groupActive ? 2 : 1.5} className="flex-shrink-0" />
+                {!isCollapsed && (
+                  <>
+                    <span style={{ fontSize: 13, fontWeight: groupActive ? 500 : 400, marginLeft: 10 }}>Accounts Receivable</span>
+                    <ChevronRight size={13} className="ml-auto" style={{ opacity: 0.5, transform: open ? "rotate(90deg)" : "none", transition: "transform 150ms" }} />
+                  </>
+                )}
+              </button>
+              {!isCollapsed && open && arNav.map((c) => {
+                const isActive = active === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    onClick={() => onSetActive(c.key)}
+                    className="flex items-center w-full rounded transition-colors"
+                    style={{
+                      height: 32,
+                      paddingLeft: 37,
+                      paddingRight: 12,
+                      background: isActive ? "var(--sidebar-accent)" : "transparent",
+                      color: isActive ? "var(--sidebar-accent-foreground)" : "var(--sidebar-foreground)",
+                      border: "none",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span style={{ fontSize: 13, fontWeight: isActive ? 500 : 400 }}>{c.label}</span>
+                  </button>
+                );
+              })}
+            </>
+          );
+        })()}
 
         {!isCollapsed && (
           <p style={{ fontSize: 10, fontWeight: 600, color: "var(--muted-foreground)", letterSpacing: "0.08em", padding: "16px 8px 6px" }}>
