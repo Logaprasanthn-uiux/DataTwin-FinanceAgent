@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { Download } from "lucide-react";
-import { OVERDUE_BUCKETS, fmtDate, fmtInrFull, flashReportCsv, getFlashReport, type FlashRow } from "./arStore";
+import { arVersion, fmtDate, fmtInrFull, flashReportCsv, getFlashReport, subscribeAr, type FlashRow } from "./arStore";
 import { iso, today } from "./seed";
+import { getOverdueBuckets } from "./bucketConfig";
 import { AR_COLORS } from "./arUi";
 
 const th: React.CSSProperties = {
@@ -18,7 +19,8 @@ export function ARFlashReport() {
   const todayIso = iso(today());
   const yesterday = iso(new Date(today().getTime() - 86400000));
   const [asOn, setAsOn] = useState(yesterday);
-  const rep = useMemo(() => getFlashReport(asOn), [asOn]);
+  const ver = useSyncExternalStore(subscribeAr, arVersion, arVersion);
+  const rep = useMemo(() => getFlashReport(asOn), [asOn, ver]);
 
   const download = () => {
     const blob = new Blob([flashReportCsv(rep)], { type: "text/csv;charset=utf-8" });
@@ -78,7 +80,7 @@ export function ARFlashReport() {
               <th style={th}>Total Outstanding</th>
               <th style={th}>Not Due</th>
               <th style={th}>Due Today</th>
-              {OVERDUE_BUCKETS.map((b) => <th key={b.id} style={th}>{b.label}</th>)}
+              {getOverdueBuckets().map((b) => <th key={b.id} style={th}>{b.label}</th>)}
               <th style={{ ...th, borderLeft: "1px solid var(--border)" }}>Total Overdue</th>
               <th style={{ ...th, borderLeft: "1px solid var(--border)" }}>Collected Later</th>
               <th style={th}>Reversed Later</th>

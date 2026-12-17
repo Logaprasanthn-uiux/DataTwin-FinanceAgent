@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Mail, X } from "lucide-react";
 import { useActivity } from "../contexts";
-import { arVersion, getPosting, subscribeAr, SCOPES, fmtDate, fmtInrFull, getInvoicePayments, getScopeInvoices, rollupByCustomer, type OpenInvoice } from "./arStore";
+import { arVersion, getPosting, subscribeAr, getScope, fmtDate, fmtInrFull, getInvoicePayments, getScopeInvoices, rollupByCustomer, type OpenInvoice } from "./arStore";
 import { ARReconciliation } from "./ARReconciliation";
 import { useArPosting } from "./ARPosting";
 import { AR_COLORS, PostingBadge, ReconBadge, SectionCard } from "./arUi";
@@ -110,7 +110,7 @@ export function InvoiceDetail({ item }: { item: OpenInvoice }) {
 
 export function ARDrilldown({ scopeId, onClose }: { scopeId: string; onClose: () => void }) {
   const ver = useSyncExternalStore(subscribeAr, arVersion, arVersion);
-  const scope = SCOPES[scopeId];
+  const scope = getScope(scopeId) ?? { label: "", group: "Overdue" as const }; // Overview closes the panel if the bucket no longer exists
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const items = useMemo(() => getScopeInvoices(scopeId), [scopeId, ver]);

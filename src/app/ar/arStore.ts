@@ -1,4 +1,5 @@
 import { CUSTOMERS, SEED_INVOICES, SEED_PAYMENTS, iso, today } from "./seed";
+import { getNotDueBuckets, getOverdueBuckets, onBucketsChanged } from "./bucketConfig";
 import type { ArCustomer, ArInvoice, ArPayment, BucketSummary, DashboardSummary, Period, PostingStatus } from "./types";
 
 // The UI only talks to these functions. Swap their bodies for DB / SAP calls later.
@@ -46,20 +47,6 @@ export function outstandingOn(inv: ArInvoice, date: string): number {
 
 export const outstandingNow = (inv: ArInvoice) => outstandingOn(inv, iso(today()));
 
-export const NOT_DUE_BUCKETS = [
-  { id: "nd-30", label: "Due in 1–30 days", min: 1, max: 30 },
-  { id: "nd-60", label: "Due in 31–60 days", min: 31, max: 60 },
-  { id: "nd-60p", label: "Due in 60+ days", min: 61, max: Infinity },
-] as const;
-
-export const OVERDUE_BUCKETS = [
-  { id: "od-30", label: "1–30 days", min: 1, max: 30 },
-  { id: "od-60", label: "31–60 days", min: 31, max: 60 },
-  { id: "od-120", label: "61–120 days", min: 61, max: 120 },
-  { id: "od-180", label: "121–180 days", min: 121, max: 180 },
-  { id: "od-180p", label: "181+ days", min: 181, max: Infinity },
-] as const;
-
 export function getDashboard(period: Period): DashboardSummary {
   const asOn = iso(today());
   const { start, label } = periodRange(period);
@@ -73,8 +60,8 @@ export function getDashboard(period: Period): DashboardSummary {
 
   const mk = (defs: readonly { id: string; label: string }[]): BucketSummary[] =>
     defs.map((d) => ({ id: d.id, label: d.label, count: 0, value: 0 }));
-  const notDueB = mk(NOT_DUE_BUCKETS);
-  const overdueB = mk(OVERDUE_BUCKETS);
+  const notDueB = mk(getNotDueBuckets());
+  const overdueB = mk(getOverdueBuckets());
   let dueToday = { value: 0, count: 0 };
   let outstandingCount = 0;
 
@@ -86,12 +73,12 @@ export function getDashboard(period: Period): DashboardSummary {
     if (diff === 0) {
       dueToday = { value: dueToday.value + out, count: dueToday.count + 1 };
     } else if (diff > 0) {
-      const idx = NOT_DUE_BUCKETS.findIndex((b) => diff >= b.min && diff <= b.max);
+      const idx = getNotDueBuckets().findIndex((b) => diff >= b.min && diff <= b.max);
       notDueB[idx].value += out;
       notDueB[idx].count++;
     } else {
       const late = -diff;
-      const idx = OVERDUE_BUCKETS.findIndex((b) => late >= b.min && late <= b.max);
+      const idx = getOverdueBuckets().findIndex((b) => late >= b.min && late <= b.max);
       overdueB[idx].value += out;
       overdueB[idx].count++;
     }
@@ -132,13 +119,16 @@ export interface DrillScope {
   color: string;
 }
 
-export const SCOPES: Record<string, { label: string; group: "Not Due" | "Due today" | "Overdue" }> = {
-  "nd-all": { label: "Not Due · all", group: "Not Due" },
-  "due-today": { label: "Due today", group: "Due today" },
-  "od-all": { label: "Overdue · all", group: "Overdue" },
-  ...Object.fromEntries(NOT_DUE_BUCKETS.map((b) => [b.id, { label: `Not Due · ${b.label}`, group: "Not Due" as const }])),
-  ...Object.fromEntries(OVERDUE_BUCKETS.map((b) => [b.id, { label: `Overdue · ${b.label}`, group: "Overdue" as const }])),
-};
+export function getScope(id: string): { label: string; group: "Not Due" | "Due today" | "Overdue" } | undefined {
+  if (id === "nd-all") return { label: "Not Due · all", group: "Not Due" };
+  if (id === "due-today") return { label: "Due today", group: "Due today" };
+  if (id === "od-all") return { label: "Overdue · all", group: "Overdue" };
+  const nd = getNotDueBuckets().find((b) => b.id === id);
+  if (nd) return { label: `Not Due · ${nd.label}`, group: "Not Due" };
+  const od = getOverdueBuckets().find((b) => b.id === id);
+  if (od) return { label: `Overdue · ${od.label}`, group: "Overdue" };
+  return undefined;
+}
 
 export interface OpenInvoice {
   invoice: ArInvoice;
@@ -161,8 +151,8 @@ export function getScopeInvoices(scopeId: string): OpenInvoice[] {
     else if (scopeId === "nd-all") match = diff > 0;
     else if (scopeId === "od-all") match = diff < 0;
     else {
-      const nd = NOT_DUE_BUCKETS.find((b) => b.id === scopeId);
-      const od = OVERDUE_BUCKETS.find((b) => b.id === scopeId);
+      const nd = getNotDueBuckets().find((b) => b.id === scopeId);
+      const od = getOverdueBuckets().find((b) => b.id === scopeId);
       if (nd) match = diff >= nd.min && diff <= nd.max;
       if (od) match = past >= od.min && past <= od.max;
     }
@@ -272,6 +262,7 @@ const requested = new Set<string>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 export const notifyAr = () => emit();
+onBucketsChanged(() => emit());
 export const subscribeAr = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const isUnlocked = (docId: string) => unlocked.has(docId);
 export const isRequested = (docId: string) => requested.has(docId);
@@ -387,7 +378,7 @@ export interface FlashRow {
   outstanding: number;
   notDue: number;
   dueToday: number;
-  overdueBuckets: number[]; // aligned with OVERDUE_BUCKETS
+  overdueBuckets: number[]; // aligned with getOverdueBuckets()
   overdue: number;
   collectedLater: number;
   reversedLater: number;
@@ -405,7 +396,7 @@ export function getFlashReport(asOn: string): FlashReport {
   const todayIso = iso(today());
   const map = new Map<string, FlashRow>();
   const blank = (customer: ArCustomer): FlashRow => ({
-    customer, outstanding: 0, notDue: 0, dueToday: 0, overdueBuckets: OVERDUE_BUCKETS.map(() => 0), overdue: 0, collectedLater: 0, reversedLater: 0,
+    customer, outstanding: 0, notDue: 0, dueToday: 0, overdueBuckets: getOverdueBuckets().map(() => 0), overdue: 0, collectedLater: 0, reversedLater: 0,
   });
   const row = (id: string) => {
     let r = map.get(id);
@@ -423,7 +414,7 @@ export function getFlashReport(asOn: string): FlashReport {
       else if (diff === 0) r.dueToday += out;
       else {
         const late = -diff;
-        const idx = OVERDUE_BUCKETS.findIndex((b) => late >= b.min && late <= b.max);
+        const idx = getOverdueBuckets().findIndex((b) => late >= b.min && late <= b.max);
         r.overdueBuckets[idx] += out;
         r.overdue += out;
       }
@@ -444,7 +435,7 @@ export function getFlashReport(asOn: string): FlashReport {
 }
 
 export function flashReportCsv(rep: FlashReport): string {
-  const head = ["Customer", "GST No.", "Total Outstanding", "Not Due", "Due Today", ...OVERDUE_BUCKETS.map((b) => `Overdue ${b.label}`), "Total Overdue", "Collected Later", "Reversed Later"];
+  const head = ["Customer", "GST No.", "Total Outstanding", "Not Due", "Due Today", ...getOverdueBuckets().map((b) => `Overdue ${b.label}`), "Total Overdue", "Collected Later", "Reversed Later"];
   const line = (r: FlashRow) => [r.customer.name, r.customer.gstin, r.outstanding, r.notDue, r.dueToday, ...r.overdueBuckets, r.overdue, r.collectedLater, r.reversedLater];
   const esc = (v: string | number) => (typeof v === "string" && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v));
   return [head, ...rep.rows.map(line), line(rep.totals)].map((l) => l.map(esc).join(",")).join("\n");

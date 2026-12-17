@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { AlertCircle, X, Upload } from "lucide-react";
 import { PanelContext, ActivityRecord, NotificationItem, sessionCache, initializeDefaultCache } from "./contexts";
 import { Sidebar } from "./components/Sidebar";
@@ -20,6 +20,8 @@ import { UserProfile } from "./components/UserProfile";
 import { AROverviewPage } from "./ar/AROverviewPage";
 import { AROpenItemsPage } from "./ar/AROpenItemsPage";
 import { ARCustomersPage } from "./ar/ARCustomersPage";
+import { getArCompany, setArCompany } from "./ar/bucketConfig";
+import { arVersion, subscribeAr } from "./ar/arStore";
 import { PODetailPage } from "./components/pages/PODetailPage";
 import { VendorDetailPage } from "./components/pages/VendorDetailPage";
 import { BillDetailPage } from "./components/pages/BillDetailPage";
@@ -127,6 +129,7 @@ export default function App() {
     issueId?: string;
   } | null>(null);
   const [headerAction, setHeaderAction] = useState<React.ReactNode>(null);
+  useSyncExternalStore(subscribeAr, arVersion, arVersion); // AR company / settings changes re-render the header
   const [navContext, setNavContext] = useState<{
     previousModule: string | null;
     currentModule: string;
@@ -523,7 +526,9 @@ export default function App() {
               {["Overview", "Inbox", "AR Overview", "AR Open Items", "Customer", "Approvals", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Cockpit", "Upload History"].includes(active) && (
                 <>
                   <span style={{ color: "var(--border)", fontSize: 18 }}>/</span>
-                  <CompanySwitch />
+                  {["AR Overview", "AR Open Items", "Customer"].includes(active)
+                    ? <CompanySwitch value={getArCompany()} onChange={setArCompany} />
+                    : <CompanySwitch />}
                 </>
               )}
               {active === "RFQ" && (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlarmClock, CalendarClock, ChevronRight, CircleDollarSign } from "lucide-react";
-import { arVersion, fmtInr, fmtInrFull, getDashboard, subscribeAr } from "./arStore";
+import { AlarmClock, CalendarClock, ChevronRight, CircleDollarSign, Settings2 } from "lucide-react";
+import { arVersion, fmtInr, fmtInrFull, getDashboard, getScope, subscribeAr } from "./arStore";
+import { ARBucketSettings, type BucketList } from "./ARBucketSettings";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
 import type { BucketSummary, Period } from "./types";
 import { AR_COLORS, Segmented } from "./arUi";
@@ -88,6 +89,7 @@ function CategoryCard({
   onOpen,
   scopeAll,
   scope,
+  onConfigure,
 }: {
   onOpen: (scopeId: string) => void;
   title: string;
@@ -99,14 +101,26 @@ function CategoryCard({
   buckets?: BucketSummary[];
   scopeAll: string;
   scope: string | null;
+  onConfigure?: () => void;
 }) {
   const max = buckets ? Math.max(...buckets.map((b) => b.value), 1) : 1;
   return (
     <div className="rounded-xl px-5 py-4 flex flex-col" style={{ background: "var(--card)", border: "1px solid var(--border)" }}>
       <div className="flex items-center justify-between cursor-pointer" onClick={() => onOpen(scopeAll)} title="View all customers in this group">
         <span className="flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: 600, color, textTransform: "uppercase", letterSpacing: "0.05em" }}><Icon size={15} />{title}</span>
-        <span className="flex items-center gap-1" style={{ fontSize: 11, color: scope === scopeAll ? color : "var(--muted-foreground)", fontWeight: 500 }}>
-          View all <ChevronRight size={13} />
+        <span className="flex items-center gap-2" style={{ fontSize: 11, color: scope === scopeAll ? color : "var(--muted-foreground)", fontWeight: 500 }}>
+          {onConfigure && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onConfigure(); }}
+              title={`Configure ${title} buckets`}
+              aria-label={`Configure ${title} buckets`}
+              className="flex items-center justify-center rounded hover:bg-secondary/60"
+              style={{ width: 22, height: 22, border: "none", background: "none", cursor: "pointer", color: "var(--muted-foreground)" }}
+            >
+              <Settings2 size={13} />
+            </button>
+          )}
+          <span className="flex items-center gap-1">View all <ChevronRight size={13} /></span>
         </span>
       </div>
       <p title={fmtInrFull(value)} className="text-3xl font-extrabold" style={{ color, marginTop: 4 }}>{fmtInr(value)}</p>
@@ -131,6 +145,9 @@ export function AROverviewPage() {
   const ver = useSyncExternalStore(subscribeAr, arVersion, arVersion);
   useArHeaderActions();
   const d = useMemo(() => getDashboard(period), [period, ver]);
+  const [configOpen, setConfigOpen] = useState<BucketList | null>(null);
+  // Close the drill-down if its bucket no longer exists after a settings change.
+  useEffect(() => { if (scope && !getScope(scope)) setScope(null); }, [ver, scope]);
   const drillRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (scope) drillRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -190,9 +207,9 @@ export function AROverviewPage() {
 
       {/* Split */}
       <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", alignItems: "start" }}>
-        <CategoryCard title="Not Due" hint="due date ahead" color={AR_COLORS.notDue} icon={CalendarClock} value={d.notDue.value} count={d.notDue.count} buckets={d.notDue.buckets} scope={scope} onOpen={setScope} scopeAll="nd-all" />
+        <CategoryCard title="Not Due" hint="due date ahead" color={AR_COLORS.notDue} icon={CalendarClock} value={d.notDue.value} count={d.notDue.count} buckets={d.notDue.buckets} scope={scope} onOpen={setScope} scopeAll="nd-all" onConfigure={() => setConfigOpen("notDue")} />
         <CategoryCard title="Due today" hint="falls due today" color={AR_COLORS.dueToday} icon={AlarmClock} value={d.dueToday.value} count={d.dueToday.count} scope={scope} onOpen={setScope} scopeAll="due-today" />
-        <CategoryCard title="Overdue" hint="past due date" color={AR_COLORS.overdue} icon={AlarmClock} value={d.overdue.value} count={d.overdue.count} buckets={d.overdue.buckets} scope={scope} onOpen={setScope} scopeAll="od-all" />
+        <CategoryCard title="Overdue" hint="past due date" color={AR_COLORS.overdue} icon={AlarmClock} value={d.overdue.value} count={d.overdue.count} buckets={d.overdue.buckets} scope={scope} onOpen={setScope} scopeAll="od-all" onConfigure={() => setConfigOpen("overdue")} />
       </div>
 
       {scope && (
@@ -202,6 +219,7 @@ export function AROverviewPage() {
       )}
       </>)}
       <ARFormHost />
+      {configOpen && <ARBucketSettings which={configOpen} onClose={() => setConfigOpen(null)} />}
     </main>
   );
 }
