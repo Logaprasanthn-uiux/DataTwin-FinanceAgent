@@ -7,7 +7,7 @@ import type { ArInvoice } from "./types";
 
 const label: React.CSSProperties = { fontSize: 11, color: "var(--muted-foreground)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 };
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.35)", zIndex: 1100 }} onClick={onClose}>
       <div className="rounded-xl p-5 flex flex-col gap-3" style={{ background: "var(--card)", border: "1px solid var(--border)", width: 440 }} onClick={(e) => e.stopPropagation()}>
@@ -21,7 +21,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-const btn = (primary: boolean, danger = false): React.CSSProperties => ({
+export const btn = (primary: boolean, danger = false): React.CSSProperties => ({
   fontSize: 12, fontWeight: 500, borderRadius: 8, padding: "7px 14px", cursor: "pointer",
   border: primary ? "none" : "1px solid var(--border)",
   background: primary ? (danger ? "#e54d4d" : "var(--foreground)") : "none",

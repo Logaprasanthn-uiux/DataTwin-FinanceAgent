@@ -138,6 +138,8 @@ export interface OpenInvoice {
   daysPastDue: number;
 }
 
+export const ALL_OPEN_SCOPES = ["od-all", "due-today", "nd-all"] as const;
+
 export function getScopeInvoices(scopeId: string): OpenInvoice[] {
   const asOn = iso(today());
   const out: OpenInvoice[] = [];
@@ -220,10 +222,15 @@ export function getReconciliation(inv: ArInvoice): Reconciliation {
   ];
   const h = hash(inv.id);
   const countsAsMatched = inv.recon === "Fully Reconciled" || inv.recon === "Partially Matched";
+  // Matched to the SAP invoice and the bank credit, but a later payment advice does not list this invoice.
+  const adviceMissing = inv.recon === "Needs Review" && pays.length > 0 && h % 2 === 1;
 
   pays.forEach((p, i) => {
-    documents.push({ id: `${p.id}-adv`, name: `PaymentAdvice_${slug}_${i + 1}.pdf`, kind: "Payment advice", passwordProtected: false });
+    if (!adviceMissing) documents.push({ id: `${p.id}-adv`, name: `PaymentAdvice_${slug}_${i + 1}.pdf`, kind: "Payment advice", passwordProtected: false });
     documents.push({ id: `${p.id}-bank`, name: `BankStatement_${p.date}.pdf`, kind: "Bank statement", passwordProtected: !countsAsMatched && h % 2 === 0 });
+    if (adviceMissing) {
+      matched.push({ id: `${p.id}-b`, kind: "Bank statement", ref: `UTR${String(100000000 + (hash(p.id) % 899999999))}`, date: p.date, amount: p.amount });
+    }
     if (countsAsMatched) {
       matched.push({ id: `${p.id}-b`, kind: "Bank statement", ref: `UTR${String(100000000 + (hash(p.id) % 899999999))}`, date: p.date, amount: p.amount });
       matched.push({ id: `${p.id}-a`, kind: "Payment advice", ref: `ADV-${p.id.slice(4)}`, date: p.date, amount: p.amount });
@@ -239,7 +246,10 @@ export function getReconciliation(inv: ArInvoice): Reconciliation {
   let reason: string | undefined;
   let suggestion: string | undefined;
   if (inv.recon === "Needs Review") {
-    if (documents.some((d) => d.passwordProtected)) {
+    if (adviceMissing) {
+      reason = "Matched to the SAP invoice and the bank statement, but the payment advice received later does not include this invoice.";
+      suggestion = `Ask ${getCustomer(inv.customerId)?.name ?? "the customer"} for a corrected payment advice, or search the AR Inbox for the advice email that lists ${inv.invoiceNo}.`;
+    } else if (documents.some((d) => d.passwordProtected)) {
       reason = "Bank statement is password protected, so entries could not be read.";
       suggestion = "Enter the statement password, or request it from the customer. Matching reruns once it is unlocked.";
     } else {

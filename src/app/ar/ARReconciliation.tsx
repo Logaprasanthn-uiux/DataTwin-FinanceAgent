@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { FileText, Lock, Sparkles, TriangleAlert, X } from "lucide-react";
-import { arVersion, fmtDate, fmtInrFull, getCustomer, getReconciliation, isRequested, isUnlocked, requestPassword, subscribeAr, unlockDocument, type ArDocument } from "./arStore";
+import { CheckCircle2, ChevronRight, FileText, Lock, Sparkles, TriangleAlert, X } from "lucide-react";
+import { arVersion, fmtDate, fmtInrFull, getCustomer, getReconciliation, isRequested, isUnlocked, requestPassword, subscribeAr, unlockDocument, type ArDocument, type Reconciliation } from "./arStore";
 import type { ArInvoice } from "./types";
 import { SectionCard } from "./arUi";
 
@@ -83,6 +83,59 @@ function DocViewer({ doc, inv, onClose }: { doc: ArDocument; inv: ArInvoice; onC
   );
 }
 
+// "Match Records": what this invoice was matched against, grouped by record type; each group opens and closes on its own.
+function MatchRecords({ inv, rec }: { inv: ArInvoice; rec: Reconciliation }) {
+  const [closed, setClosed] = useState<string[]>([]);
+  const toggle = (k: string) => setClosed((c) => (c.includes(k) ? c.filter((x) => x !== k) : [...c, k]));
+  const bank = rec.matched.filter((m) => m.kind === "Bank statement");
+  const advice = rec.matched.filter((m) => m.kind === "Payment advice");
+  const hasPayments = bank.length > 0;
+  const groups: { key: string; title: string; ok: boolean; note?: string; rows: { id: string; ref: string; date: string; amount: number }[] }[] = [
+    { key: "inv", title: "Invoice (SAP)", ok: true, rows: [{ id: inv.id, ref: `SAP-${inv.invoiceNo}`, date: inv.invoiceDate, amount: inv.amount }] },
+    { key: "bank", title: "Bank statement", ok: bank.length > 0, note: bank.length ? undefined : "No bank credit matched yet.", rows: bank },
+    { key: "adv", title: "Payment advice", ok: advice.length > 0, note: advice.length ? undefined : hasPayments ? "A payment advice was received, but it does not list this invoice." : "No payment advice matched yet.", rows: advice },
+  ];
+  return (
+    <SectionCard title="Match Records">
+      <div className="flex flex-col gap-2">
+        {groups.map((g) => {
+          const open = !closed.includes(g.key);
+          const sub = g.rows.reduce((t, r) => t + r.amount, 0);
+          return (
+            <div key={g.key} className="rounded-lg" style={{ border: "1px solid var(--border)" }}>
+              <button onClick={() => toggle(g.key)} aria-expanded={open} className="flex items-center gap-2 w-full px-3 py-2" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--foreground)", textAlign: "left" }}>
+                <ChevronRight size={14} style={{ color: "var(--muted-foreground)", transform: open ? "rotate(90deg)" : "none", transition: "transform 150ms", flexShrink: 0 }} />
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>{g.title}</span>
+                <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{g.rows.length}</span>
+                <span className="ml-auto flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600 }}>
+                  {g.rows.length > 0 && fmtInrFull(sub)}
+                  {g.ok ? <CheckCircle2 size={14} style={{ color: "#16a34a" }} /> : <TriangleAlert size={14} style={{ color: "#f59e0b" }} />}
+                </span>
+              </button>
+              {open && (
+                <div className="px-3 pb-2" style={{ borderTop: "1px solid var(--border)" }}>
+                  {g.rows.map((r) => (
+                    <div key={r.id} className="flex items-center justify-between" style={{ fontSize: 12.5, padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
+                      <span><span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>{r.ref}</span> · {fmtDate(r.date)}</span>
+                      <span style={{ fontWeight: 600 }}>{fmtInrFull(r.amount)}</span>
+                    </div>
+                  ))}
+                  {g.note && <p style={{ fontSize: 12, color: "#f59e0b", padding: "6px 0 2px" }}>{g.note}</p>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-between" style={{ fontSize: 12.5, marginTop: 10 }}>
+        <span style={{ color: "var(--muted-foreground)" }}>Matched {fmtInrFull(rec.matchedTotal)} of {fmtInrFull(inv.amount)}</span>
+        {rec.balance > 0 && <span style={{ fontWeight: 600, color: inv.recon === "Partially Matched" ? "#f59e0b" : "var(--foreground)" }}>Balance {fmtInrFull(rec.balance)}</span>}
+      </div>
+      {inv.recon === "Partially Matched" && <p style={{ fontSize: 11.5, color: "var(--muted-foreground)", marginTop: 4 }}>{rec.reason}</p>}
+    </SectionCard>
+  );
+}
+
 export function ARReconciliation({ inv }: { inv: ArInvoice }) {
   useSyncExternalStore(subscribeAr, arVersion, arVersion);
   const rec = getReconciliation(inv);
@@ -113,23 +166,7 @@ export function ARReconciliation({ inv }: { inv: ArInvoice }) {
         </div>
       )}
 
-      <SectionCard title="Matched records">
-        {rec.matched.length === 0 ? (
-          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>Nothing matched yet.</p>
-        ) : (
-          rec.matched.map((m) => (
-            <div key={m.id} className="flex items-center justify-between" style={{ fontSize: 12.5, padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
-              <span><b style={{ fontWeight: 600 }}>{m.kind}</b> · <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>{m.ref}</span> · {fmtDate(m.date)}</span>
-              <span style={{ fontWeight: 600 }}>{fmtInrFull(m.amount)}</span>
-            </div>
-          ))
-        )}
-        <div className="flex justify-between" style={{ fontSize: 12.5, marginTop: 8 }}>
-          <span style={{ color: "var(--muted-foreground)" }}>Matched {fmtInrFull(rec.matchedTotal)} of {fmtInrFull(inv.amount)}</span>
-          {rec.balance > 0 && <span style={{ fontWeight: 600, color: inv.recon === "Partially Matched" ? "#f59e0b" : "var(--foreground)" }}>Balance {fmtInrFull(rec.balance)}</span>}
-        </div>
-        {inv.recon === "Partially Matched" && <p style={{ fontSize: 11.5, color: "var(--muted-foreground)", marginTop: 4 }}>{rec.reason}</p>}
-      </SectionCard>
+      <MatchRecords inv={inv} rec={rec} />
 
       <SectionCard title="Documents">
         <div className="flex flex-col gap-1.5">
