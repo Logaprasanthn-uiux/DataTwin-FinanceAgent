@@ -3,7 +3,7 @@ import { Sparkles, X, Activity, BotMessageSquare, PanelLeft, PanelRight } from "
 import { PanelContext, useActivity, WorkspaceContextInfo } from "../contexts";
 import { AIAssistant } from "./AIAssistant";
 import { ActivityWorkspace } from "./ActivityWorkspace";
-import { ARPaymentWorkbench, ARReceiptWorkbench, ARWorkbench } from "../ar/ARWorkbench";
+import { ARPaymentWorkbench, ARReceiptWorkbench, ARTaxWorkbench, ARWorkbench } from "../ar/ARWorkbench";
 import { resolveWorkspaceContext } from "../utils/workspaceContextResolver";
 
 const AR_PAGES = ["AR Overview", "AR Inbox", "AR Open Items", "Customer"];
@@ -48,9 +48,9 @@ export function AIWorkspace({
   const isLeft = dockPosition === "left";
 
   // AR invoices opened through "Go to Workbench" swap the copilot's context to the Workbench.
-  const isArWorkbench = (activeRecord?.type === "AR Invoice" || activeRecord?.type === "AR Payment" || activeRecord?.type === "AR Receipt") && AR_PAGES.includes(activePage ?? "");
+  const isArWorkbench = (activeRecord?.type === "AR Invoice" || activeRecord?.type === "AR Payment" || activeRecord?.type === "AR Receipt" || activeRecord?.type === "AR Tax") && AR_PAGES.includes(activePage ?? "");
   const body = isArWorkbench && activeRecord ? (
-    activeRecord.type === "AR Payment" ? <ARPaymentWorkbench paymentId={activeRecord.id} /> : activeRecord.type === "AR Receipt" ? <ARReceiptWorkbench receiptKey={activeRecord.id} /> : <ARWorkbench invoiceNo={activeRecord.id} />
+    activeRecord.type === "AR Payment" ? <ARPaymentWorkbench paymentId={activeRecord.id} /> : activeRecord.type === "AR Receipt" ? <ARReceiptWorkbench receiptKey={activeRecord.id} /> : activeRecord.type === "AR Tax" ? <ARTaxWorkbench ctx={activeRecord.id} /> : <ARWorkbench invoiceNo={activeRecord.id} />
   ) : (
     <AIAssistant isEmbedded={true} onNavigate={onNavigate} activePage={activePage} currentContext={currentContext} />
   );

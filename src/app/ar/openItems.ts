@@ -29,8 +29,8 @@ export function inRange(dateIso: string, range: RangeId): boolean {
 export interface BankRow { id: string; contextId: string; customerId: string; sapDoc: string; ref: string; date: string; description: string; credit: number; accounted: boolean; applied: number }
 export type ReceiptSource = "Bank statement" | "SAP journal" | "SMS alert";
 export interface OnAccountRow { id: string; sapDoc: string; date: string; customer: string; customerId: string; source: ReceiptSource; gross: number; tds: number; advance: number; net: number; adjusted: number }
-export interface A26Row { id: string; contextId: string; date: string; ref: string; deductor: string; tan: string; section: string; booked: boolean; bookingDate?: string }
-export interface TdsRow { id: string; contextId: string; certNo: string; deductor: string; tan: string; section: string; date: string; paid: number; deducted: number; deposited: number }
+export interface A26Row { id: string; contextId: string; customerId: string; date: string; ref: string; deductor: string; tan: string; section: string; amount: number; certId?: string; booked: boolean; bookingDate?: string }
+export interface TdsRow { id: string; contextId: string; customerId: string; certNo: string; deductor: string; tan: string; section: string; date: string; paid: number; deducted: number; deposited: number; a26Id?: string; booked: boolean }
 
 let s = 77123;
 const rnd = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
@@ -73,15 +73,23 @@ function build() {
     const age = Math.floor(rnd() * rnd() * 90);
     const ci = Math.floor(rnd() * CUSTOMERS.length);
     const booked = rnd() < 0.45;
-    a26.push({ id: `T${i + 1}`, contextId: `CTX-T${String(5000 + i)}`, date: day(age), ref: `26AS/${2026}/${7000 + i}`, deductor: CUSTOMERS[ci].name, tan: TANS[ci], section: SECTIONS[Math.floor(rnd() * SECTIONS.length)], booked, bookingDate: booked ? day(Math.max(0, age - 3)) : undefined });
+    a26.push({ id: `T${i + 1}`, contextId: `CTX-T${String(5000 + i)}`, customerId: CUSTOMERS[ci].id, amount: 0, date: day(age), ref: `26AS/${2026}/${7000 + i}`, deductor: CUSTOMERS[ci].name, tan: TANS[ci], section: SECTIONS[Math.floor(rnd() * SECTIONS.length)], booked, bookingDate: booked ? day(Math.max(0, age - 3)) : undefined });
   }
   for (let i = 0; i < 18; i++) {
     const age = Math.floor(rnd() * rnd() * 90);
     const ci = Math.floor(rnd() * CUSTOMERS.length);
     const paid = amt(100000, 1200000);
     const deducted = Math.round(paid * 0.02);
-    tds.push({ id: `TD${i + 1}`, contextId: `CTX-D${String(6000 + i)}`, certNo: `CERT-${26}${String(40000 + i * 13)}`, deductor: CUSTOMERS[ci].name, tan: TANS[ci], section: SECTIONS[Math.floor(rnd() * SECTIONS.length)], date: day(age), paid, deducted, deposited: rnd() < 0.8 ? deducted : Math.round(deducted * 0.8) });
+    tds.push({ id: `TD${i + 1}`, contextId: `CTX-D${String(6000 + i)}`, customerId: CUSTOMERS[ci].id, booked: false, certNo: `CERT-${26}${String(40000 + i * 13)}`, deductor: CUSTOMERS[ci].name, tan: TANS[ci], section: SECTIONS[Math.floor(rnd() * SECTIONS.length)], date: day(age), paid, deducted, deposited: rnd() < 0.8 ? deducted : Math.round(deducted * 0.8) });
   }
+  // Link most certificates to the 26AS entry that credits them (26AS shows what the deductor actually deposited).
+  tds.forEach((t, j) => {
+    const a = a26[j];
+    if (!a || j % 3 === 2) return; // every third certificate has no 26AS entry yet
+    Object.assign(a, { deductor: t.deductor, tan: t.tan, section: t.section, customerId: t.customerId, date: t.date, amount: t.deposited, certId: t.id });
+    t.a26Id = a.id;
+  });
+  a26.forEach((a, k) => { if (!a.certId) a.amount = 20000 + ((k * 7919) % 180) * 1000; }); // entries with no certificate yet
   return { bank, onAccount, a26, tds };
 }
 const data = build();
@@ -120,8 +128,30 @@ export function adjustOnAccount(id: string, allocs: Allocation[]) {
   onAccState.set(id, (onAccState.get(id) ?? 0) + allocs.reduce((t, a) => t + a.amount, 0));
   notifyAr();
 }
-export const get26asRows = () => data.a26;
-export const getTdsRows = () => data.tds;
+// Booking TDS receivable (mock): booking either side books the credit once.
+const taxBooked = new Map<string, string>(); // id -> booking date
+export const get26asRows = (): A26Row[] => data.a26.map((r) => { const d = taxBooked.get(r.id) ?? (r.certId ? taxBooked.get(r.certId) : undefined); return d ? { ...r, booked: true, bookingDate: r.bookingDate ?? d } : r; });
+export const getTdsRows = (): TdsRow[] => data.tds.map((r) => ({ ...r, booked: taxBooked.has(r.id) || (!!r.a26Id && (taxBooked.has(r.a26Id) || !!data.a26.find((a) => a.id === r.a26Id)?.booked)) }));
+export const tdsShortfall = (r: TdsRow) => Math.max(0, r.deducted - r.deposited);
+export type TdsMatch = "Matched" | "Shortfall" | "Not in 26AS";
+export function tdsMatch(r: TdsRow): TdsMatch {
+  if (!r.a26Id) return "Not in 26AS";
+  const a = data.a26.find((x) => x.id === r.a26Id);
+  return a && a.amount >= r.deducted ? "Matched" : "Shortfall";
+}
+export const certByA26 = (a: A26Row) => (a.certId ? data.tds.find((t) => t.id === a.certId) : undefined);
+export const a26ByTds = (t: TdsRow) => (t.a26Id ? get26asRows().find((a) => a.id === t.a26Id) : undefined);
+export const taxByContext = (ctx: string): { kind: "26AS"; row: A26Row } | { kind: "TDS"; row: TdsRow } | undefined => {
+  const a = get26asRows().find((r) => r.contextId === ctx);
+  if (a) return { kind: "26AS", row: a };
+  const t = getTdsRows().find((r) => r.contextId === ctx);
+  return t ? { kind: "TDS", row: t } : undefined;
+};
+/** Book TDS receivable for a 26AS entry or a certificate (the same credit is booked once). */
+export function bookTax(id: string) {
+  taxBooked.set(id, iso(today()));
+  notifyAr();
+}
 
 /** Invoices without a PO link are the invoice-side open items. Deterministic mock: every third invoice has no PO. */
 const noPo = (inv: ArInvoice) => Number(inv.id.slice(4)) % 3 === 0;

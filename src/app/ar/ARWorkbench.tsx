@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpFromLine, CheckCircle2, FileSearch, FileText, Hand, Landmark, Lock, Mail, Search, Send, ShieldCheck, Undo2 } from "lucide-react";
 import { arVersion, canPost, customerOpenInvoices, fmtDate, fmtInrFull, getCustomer, getInvoices, getReconciliation, outstandingNow, postToErp, subscribeAr, toOpenInvoice } from "./arStore";
-import { accountBankReceipt, adjustOnAccount, bankByContext, bankUnapplied, clearBankReceipt, onAccBySap, onAccUnadjusted } from "./openItems";
+import { a26ByTds, accountBankReceipt, adjustOnAccount, bankByContext, bankUnapplied, bookTax, certByA26, clearBankReceipt, onAccBySap, onAccUnadjusted, taxByContext, type A26Row, type TdsRow } from "./openItems";
 import { btn, Modal, useArPosting } from "./ARPosting";
 import { getInboxPayment, type InboxPayment } from "./inbox";
 import { PostingBadge, ReconBadge } from "./arUi";
@@ -526,6 +526,151 @@ function ReceiptWorkbench({ r }: { r: ReceiptView }) {
           <div className="flex justify-end gap-2">
             <button onClick={() => setDlg(null)} style={btn(false)}>Cancel</button>
             <button onClick={() => { accountBankReceipt(r.id); setDlg(null); setReviewed(false); }} style={btn(true)}>Confirm and post</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ---------- Workbench for a 26AS entry or a TDS certificate (Open Items) ----------
+
+export function ARTaxWorkbench({ ctx }: { ctx: string }) {
+  useSyncExternalStore(subscribeAr, arVersion, arVersion);
+  const t = taxByContext(ctx);
+  if (!t) return <div className="p-4" style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>Tax record {ctx} was not found.</div>;
+  return <TaxWorkbench key={ctx} t={t} />;
+}
+
+function TaxWorkbench({ t }: { t: NonNullable<ReturnType<typeof taxByContext>> }) {
+  const is26 = t.kind === "26AS";
+  const a26 = is26 ? (t.row as A26Row) : a26ByTds(t.row as TdsRow);
+  const cert = is26 ? certByA26(t.row as A26Row) : (t.row as TdsRow);
+  const deductor = (t.row as A26Row | TdsRow).deductor;
+  const tan = (t.row as A26Row | TdsRow).tan;
+  const section = (t.row as A26Row | TdsRow).section;
+  const customer = getCustomer((t.row as A26Row | TdsRow).customerId);
+  const credited = a26?.amount; // what 26AS shows as credited
+  const deducted = cert?.deducted;
+  const bookable = credited !== undefined ? Math.min(credited, deducted ?? credited) : 0;
+  const shortfall = credited !== undefined && deducted !== undefined ? Math.max(0, deducted - credited) : 0;
+  const booked = (t.row as A26Row | TdsRow).booked;
+  const [reviewed, setReviewed] = useState(false);
+  const [dlg, setDlg] = useState(false);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (msgs.length) endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs]);
+  const canRun = bookable > 0 && reviewed && !booked;
+  const who = customer?.name ?? deductor;
+
+  const advice = (() => {
+    if (booked) return { tone: "ok", text: "This TDS credit is already booked as receivable. Nothing left to do." };
+    if (credited === undefined) return { tone: "bad", text: `Do not book yet. Certificate ${cert?.certNo} is not credited in 26AS, so the department does not show ${fmtInrFull(deducted ?? 0)} as deposited. Ask ${deductor} for proof of deposit, or check again after their next quarterly filing.` };
+    if (!cert) return { tone: "ok", text: `Recommended: book ${fmtInrFull(bookable)} from 26AS. It is the department's own record, so it is safe to book now. Request the Form 16A from ${who} in parallel to complete the file.` };
+    if (shortfall > 0) return { tone: "warn", text: `Recommended: book the credited ${fmtInrFull(bookable)} only. The certificate says ${fmtInrFull(deducted ?? 0)} was deducted, but 26AS credits ${fmtInrFull(credited)}. The ${fmtInrFull(shortfall)} shortfall is for ${deductor} to deposit or correct; claim it from them, not from the books.` };
+    return { tone: "ok", text: `Recommended: book ${fmtInrFull(bookable)} as TDS receivable. Certificate ${cert.certNo} matches the 26AS credit exactly.` };
+  })();
+  const toneColor = advice.tone === "ok" ? "#16a34a" : advice.tone === "warn" ? "#f59e0b" : "#e54d4d";
+
+  const ask = (label: string, reply: string) => setMsgs((m) => [...m, { role: "user", text: label }, { role: "ai", text: reply }]);
+  const pills: Pill[] = [];
+  if (!booked && bookable > 0) pills.push({ id: "book", label: `Book TDS receivable ${fmtInrFull(bookable)}`, icon: ArrowUpFromLine, run: () => (canRun ? setDlg(true) : ask("Book TDS receivable", "Tick the confirmation below first.")) });
+  if (!cert) pills.push({ id: "16a", label: "Request Form 16A", icon: FileSearch, run: () => ask("Request Form 16A", `Drafted a request to ${who} for the Form 16A covering ${fmtInrFull(bookable)} (${section}, ${tan}). Logged in the activity trail (mock, not sent).`) });
+  if (shortfall > 0) pills.push({ id: "fix", label: "Ask deductor to correct", icon: Send, run: () => ask("Ask deductor to correct", `Drafted a note to ${deductor}: the certificate shows ${fmtInrFull(deducted ?? 0)} but 26AS credits ${fmtInrFull(credited ?? 0)}. Please deposit the ${fmtInrFull(shortfall)} difference or reissue the certificate (mock, not sent).`) });
+  if (credited === undefined) pills.push({ id: "q", label: "Query deductor", icon: Mail, run: () => ask("Query deductor", `Drafted a query to ${deductor} (${tan}) asking for the challan details for ${cert?.certNo} (mock, not sent).`) });
+  pills.push({ id: "why", label: "Explain difference", icon: FileText, run: () => ask("Explain difference", credited === undefined ? "There is no 26AS entry for this certificate yet." : deducted === undefined ? "There is no certificate for this 26AS credit yet." : shortfall > 0 ? `Certificate: ${fmtInrFull(deducted)} deducted. 26AS: ${fmtInrFull(credited)} credited. Difference ${fmtInrFull(shortfall)}.` : "Certificate and 26AS agree: no difference.") });
+
+  const submit = () => {
+    const q = input.trim();
+    if (!q) return;
+    setInput("");
+    setMsgs((m) => [...m, { role: "user", text: q }, { role: "ai", text: /book|post|erp/i.test(q) ? advice.text : `${deductor} · ${section}: ${advice.text}` }]);
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
+        <div className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>
+          <div className="flex items-start justify-between gap-2">
+            <p style={{ fontSize: 13, fontWeight: 600 }}>{deductor}</p>
+            <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.08em", color: "#a16207", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 4, padding: "1px 6px" }}>PROTOTYPE</span>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>{is26 ? "26AS entry" : "TDS certificate"} · {section} · {tan}</p>
+          <div className="flex gap-1.5 flex-wrap mt-2">
+            {[booked ? "Booked" : "Not booked", cert ? "Certificate on file" : "No certificate", credited !== undefined ? "In 26AS" : "Not in 26AS"].map((c) => <span key={c} className="rounded-full px-2 py-0.5" style={{ fontSize: 11, fontWeight: 600, background: "var(--secondary)" }}>{c}</span>)}
+          </div>
+          <div className="grid grid-cols-3 gap-2 mt-3">
+            {[["Deducted", deducted], ["26AS credit", credited], ["To book", booked ? 0 : bookable]].map(([k, v]) => (
+              <div key={k as string}><p style={lbl}>{k}</p><p style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2 }}>{v === undefined ? "—" : fmtInrFull(v as number)}</p></div>
+            ))}
+          </div>
+          <p className="mt-3 rounded-lg px-3 py-2" style={{ fontSize: 12.5, lineHeight: 1.5, background: `${toneColor}12`, borderLeft: `3px solid ${toneColor}` }}>{advice.text}</p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {pills.map((pl) => {
+            const Icon = pl.icon;
+            return (
+              <button key={pl.id} onClick={pl.run} className="flex items-center gap-1.5 rounded-full" style={{ fontSize: 12, fontWeight: 500, padding: "6px 12px", color: "#4f6ef7", border: "1px solid rgba(79,110,247,0.5)", background: "none", cursor: "pointer" }}>
+                <Icon size={13} /> {pl.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>
+          <p style={lbl}>Certificate vs 26AS</p>
+          <div className="mt-2 flex flex-col">
+            {[
+              ["Certificate", cert ? cert.certNo : "None on file", deducted],
+              ["26AS credit", a26 ? a26.ref : "Not credited", credited],
+            ].map(([k, ref, v]) => (
+              <div key={k as string} className="flex items-center justify-between gap-2" style={{ fontSize: 12, padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
+                <span><b>{k as string}</b> · <span style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>{ref as string}</span></span>
+                <b>{v === undefined ? "—" : fmtInrFull(v as number)}</b>
+              </div>
+            ))}
+            <div className="flex justify-between" style={{ fontSize: 12, padding: "6px 0" }}>
+              <span style={{ color: "var(--muted-foreground)" }}>Difference</span>
+              <b style={{ color: shortfall > 0 ? "#e54d4d" : "#16a34a" }}>{credited === undefined || deducted === undefined ? "—" : shortfall > 0 ? `${fmtInrFull(shortfall)} short` : "None"}</b>
+            </div>
+          </div>
+          {!booked && (
+            <label className="flex items-start gap-2 mt-3" style={{ fontSize: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} style={{ marginTop: 2 }} disabled={bookable === 0} />
+              <span>I have reviewed the certificate, the 26AS credit and the amount to book.</span>
+            </label>
+          )}
+          <div className="flex items-center gap-2 mt-3 flex-wrap">
+            <button onClick={() => setDlg(true)} disabled={!canRun} className="flex items-center gap-1.5" style={{ ...btn(true), opacity: canRun ? 1 : 0.4, cursor: canRun ? "pointer" : "not-allowed" }}>
+              <ArrowUpFromLine size={13} /> Book TDS receivable
+            </button>
+            {booked && <span className="flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a" }}><CheckCircle2 size={13} /> Booked</span>}
+            {!booked && bookable === 0 && <span style={{ fontSize: 11.5, color: "var(--muted-foreground)" }}>Nothing can be booked until 26AS credits it.</span>}
+          </div>
+        </div>
+
+        {msgs.map((m, i) => (
+          <div key={i} className={m.role === "user" ? "self-end" : "self-start"} style={{ maxWidth: "88%" }}>
+            <p className="rounded-xl px-3 py-2" style={{ fontSize: 12.5, lineHeight: 1.5, whiteSpace: "pre-wrap", background: m.role === "user" ? "var(--foreground)" : "var(--secondary)", color: m.role === "user" ? "var(--background)" : "var(--foreground)" }}>{m.text}</p>
+          </div>
+        ))}
+        <div ref={endRef} />
+      </div>
+
+      <div className="flex items-center gap-2 px-4 py-3" style={{ borderTop: "1px solid var(--border)" }}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} placeholder="Ask about this TDS record…" className="flex-1 rounded-lg px-3 py-2" style={{ fontSize: 13, border: "1px solid var(--border)", background: "var(--input-background)", color: "var(--foreground)" }} />
+        <button onClick={submit} aria-label="Send" className="flex items-center justify-center rounded-lg" style={{ width: 36, height: 36, border: "none", background: input.trim() ? "var(--foreground)" : "var(--secondary)", color: input.trim() ? "var(--background)" : "var(--muted-foreground)", cursor: "pointer" }}><ArrowUp size={15} /></button>
+      </div>
+
+      {dlg && (
+        <Modal title="Book TDS receivable" onClose={() => setDlg(false)}>
+          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>{fmtInrFull(bookable)} of TDS deducted by {deductor} ({section}) is booked as receivable against {who}.</p>
+          {shortfall > 0 && <p style={{ fontSize: 12, color: "#f59e0b" }}>The {fmtInrFull(shortfall)} shortfall is not booked; it stays a claim on the deductor.</p>}
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setDlg(false)} style={btn(false)}>Cancel</button>
+            <button onClick={() => { bookTax(t.row.id); setDlg(false); setReviewed(false); }} style={btn(true)}>Confirm and book</button>
           </div>
         </Modal>
       )}

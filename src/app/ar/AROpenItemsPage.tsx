@@ -6,8 +6,8 @@ import { InvoiceDetail } from "./ARDrilldown";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
 import { PostingBadge, ReconBadge, Segmented } from "./arUi";
 import {
-  OPEN_TABS, RANGES, bankDone, bankUnapplied, customerName, get26asRows, getBankRows, getOnAccountRows, getOpenInvoices, getTdsRows, inRange, isDone, markDone, onAccUnadjusted,
-  type BankRow, type InvoiceMode, type OnAccountRow, type OpenTab, type RangeId,
+  OPEN_TABS, RANGES, bankDone, certByA26, customerName, get26asRows, getBankRows, getOnAccountRows, getOpenInvoices, getTdsRows, inRange, onAccUnadjusted, tdsMatch, tdsShortfall,
+  type A26Row, type BankRow, type InvoiceMode, type OnAccountRow, type OpenTab, type RangeId, type TdsRow,
 } from "./openItems";
 
 const th: React.CSSProperties = {
@@ -18,24 +18,13 @@ const td: React.CSSProperties = { fontSize: 13, padding: "11px 14px", borderBott
 const num: React.CSSProperties = { textAlign: "right" };
 const mono: React.CSSProperties = { fontFamily: "var(--font-mono)", fontSize: 12 };
 
-function ActionBtn({ id, label, doneLabel }: { id: string; label: string; doneLabel: string }) {
-  if (isDone(id)) {
-    return <span className="inline-flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a", fontWeight: 600 }}><Check size={13} /> {doneLabel}</span>;
-  }
-  return (
-    <button onClick={() => markDone(id)} className="rounded-lg px-3 py-1" style={{ fontSize: 12, fontWeight: 500, border: "none", background: "var(--foreground)", color: "var(--background)", cursor: "pointer" }}>
-      {label}
-    </button>
-  );
-}
-
 // Opens the AI panel (the Workbench) with this receipt as its context. Posting happens there, not in the table.
-function WorkbenchBtn({ type, id, status }: { type: "AR Receipt"; id: string; status: string }) {
+function WorkbenchBtn({ type, id, status }: { type: "AR Receipt" | "AR Tax"; id: string; status: string }) {
   const { openActivity, setActivePanel } = useActivity();
   return (
     <button
       onClick={() => { openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: new Date().toISOString().slice(0, 10) }); setActivePanel("ai"); }}
-      title="Review this receipt and clear it against invoices in the Workbench"
+      title={type === "AR Tax" ? "Review this tax record and book it in the Workbench" : "Review this receipt and clear it against invoices in the Workbench"}
       className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
       style={{ fontSize: 12, fontWeight: 500, border: "1px solid var(--border)", background: "none", color: "var(--foreground)", cursor: "pointer" }}
     >
@@ -99,14 +88,16 @@ export function AROpenItemsPage() {
   const onAccAll = useMemo(() => getOnAccountRows().filter((r) => inRange(r.date, range)), [range, ver]);
   const bank = showDone ? bankAll : bankAll.filter((r) => !bankDone(r));
   const onAcc = showDone ? onAccAll : onAccAll.filter((r) => onAccUnadjusted(r) > 0);
-  const a26 = useMemo(() => get26asRows().filter((r) => inRange(r.date, range)), [range]);
-  const tds = useMemo(() => getTdsRows().filter((r) => inRange(r.date, range)), [range]);
+  const a26All = useMemo(() => get26asRows().filter((r) => inRange(r.date, range)), [range, ver]);
+  const tdsAll = useMemo(() => getTdsRows().filter((r) => inRange(r.date, range)), [range, ver]);
+  const a26 = showDone ? a26All : a26All.filter((r) => !r.booked);
+  const tds = showDone ? tdsAll : tdsAll.filter((r) => !r.booked);
   const invoices = useMemo(() => getOpenInvoices(mode).filter((i) => inRange(i.invoiceDate, range)), [mode, range]);
   const selected = invoices.find((i) => i.id === invoiceId) ?? null;
 
   const counts: Record<OpenTab, number> = {
     Bank: bankAll.filter((r) => !bankDone(r)).length, "On Account": onAccAll.filter((r) => onAccUnadjusted(r) > 0).length, Invoice: getOpenInvoices("partial").filter((i) => inRange(i.invoiceDate, range)).length + getOpenInvoices("none").filter((i) => inRange(i.invoiceDate, range)).length,
-    "26AS": a26.length, TDS: tds.length,
+    "26AS": a26All.filter((r) => !r.booked).length, TDS: tdsAll.filter((r) => !r.booked).length,
   };
 
   return (
@@ -120,13 +111,17 @@ export function AROpenItemsPage() {
         <Segmented items={RANGES} value={range} onChange={(r) => { setRange(r); setInvoiceId(null); }} />
       </div>
 
-      {(tab === "Bank" || tab === "On Account") && (
+      {(tab === "Bank" || tab === "On Account" || tab === "26AS" || tab === "TDS") && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <Segmented<"open" | "all"> items={[{ id: "open", label: tab === "Bank" ? "Open receipts" : "Unadjusted" }, { id: "all", label: "All receipts" }]} value={showDone ? "all" : "open"} onChange={(v) => setShowDone(v === "all")} />
+          <Segmented<"open" | "all"> items={[{ id: "open", label: tab === "Bank" ? "Open receipts" : tab === "On Account" ? "Unadjusted" : "Not booked" }, { id: "all", label: tab === "Bank" || tab === "On Account" ? "All receipts" : "All entries" }]} value={showDone ? "all" : "open"} onChange={(v) => setShowDone(v === "all")} />
           <p style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
             {tab === "Bank"
               ? "Accounted = booked in SAP. Cash applied = cleared against invoices. A receipt leaves Open Items once both are done."
-              : "Received − TDS − Adjusted = Unadjusted. A receipt leaves Open Items once it is fully adjusted."}
+              : tab === "On Account"
+                ? "Received − TDS − Adjusted = Unadjusted. A receipt leaves Open Items once it is fully adjusted."
+                : tab === "26AS"
+                  ? "26AS is the tax department's record of TDS credited to you. Book each credit as TDS receivable; certificates are matched to it."
+                  : "A certificate is checked against 26AS. Book the TDS receivable once it is credited; any shortfall is for the deductor to fix."}
           </p>
         </div>
       )}
@@ -200,7 +195,7 @@ export function AROpenItemsPage() {
       )}
 
       {tab === "26AS" && (
-        <DataTable
+        <DataTable<A26Row>
           rows={a26}
           cols={[
             { label: "Context ID", mono: true, cell: (r) => r.contextId },
@@ -209,14 +204,17 @@ export function AROpenItemsPage() {
             { label: "Deductor Name", cell: (r) => r.deductor },
             { label: "Deductor TAN", mono: true, cell: (r) => r.tan },
             { label: "Section", cell: (r) => r.section },
-            { label: "Booking Status", cell: (r) => <span style={{ fontWeight: 600, color: r.booked ? "#16a34a" : "#f59e0b" }}>{r.booked ? "Booked" : "Not booked"}</span> },
+            { label: "Tax credited", right: true, cell: (r) => <b>{fmtInrFull(r.amount)}</b> },
+            { label: "Certificate", mono: true, cell: (r) => { const c = certByA26(r); return c ? c.certNo : <span style={{ color: "#f59e0b", fontFamily: "var(--font-sans)" }}>None yet</span>; } },
+            { label: "Booking Status", cell: (r) => <Flag on={r.booked} label="Booked" pending="Not booked" /> },
             { label: "Booking Date", cell: (r) => (r.bookingDate ? fmtDate(r.bookingDate) : "—") },
+            { label: "Action", cell: (r) => r.booked ? <span className="inline-flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a", fontWeight: 600 }}><Check size={13} /> Done</span> : <WorkbenchBtn type="AR Tax" id={r.contextId} status="26AS" /> },
           ]}
         />
       )}
 
       {tab === "TDS" && (
-        <DataTable
+        <DataTable<TdsRow>
           rows={tds}
           cols={[
             { label: "Context ID", mono: true, cell: (r) => r.contextId },
@@ -228,7 +226,10 @@ export function AROpenItemsPage() {
             { label: "Amount Paid/Credited", right: true, cell: (r) => fmtInrFull(r.paid) },
             { label: "Tax Deducted", right: true, cell: (r) => fmtInrFull(r.deducted) },
             { label: "TDS Deposited", right: true, cell: (r) => <span style={{ color: r.deposited < r.deducted ? "#e54d4d" : undefined }}>{fmtInrFull(r.deposited)}</span> },
-            { label: "Action", cell: (r) => <ActionBtn id={r.id} label="Book TDS" doneLabel="Booked" /> },
+            { label: "Shortfall", right: true, cell: (r) => (tdsShortfall(r) > 0 ? <b style={{ color: "#e54d4d" }}>{fmtInrFull(tdsShortfall(r))}</b> : "—") },
+            { label: "26AS", cell: (r) => { const m = tdsMatch(r); const c = m === "Matched" ? "#16a34a" : m === "Shortfall" ? "#e54d4d" : "#f59e0b"; return <span style={{ fontSize: 12, fontWeight: 600, color: c }}>{m === "Matched" ? "Matched" : m === "Shortfall" ? "Amount differs" : "Not in 26AS"}</span>; } },
+            { label: "Status", cell: (r) => <Flag on={r.booked} label="Booked" pending="Not booked" /> },
+            { label: "Action", cell: (r) => r.booked ? <span className="inline-flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a", fontWeight: 600 }}><Check size={13} /> Done</span> : <WorkbenchBtn type="AR Tax" id={r.contextId} status={tdsMatch(r)} /> },
           ]}
         />
       )}
