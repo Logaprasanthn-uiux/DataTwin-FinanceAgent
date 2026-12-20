@@ -53,6 +53,7 @@ const operationsNav = [
 
 const arNav = [
   { label: "Overview", key: "AR Overview" },
+  { label: "AR Inbox", key: "AR Inbox" },
   { label: "Open Items", key: "AR Open Items" },
 ];
 
@@ -314,8 +315,8 @@ export function Sidebar({ dark, onToggleDark, active, onSetActive, inboxItems, s
                 <Activity size={15} strokeWidth={groupActive ? 2 : 1.5} className="flex-shrink-0" />
                 {!isCollapsed && (
                   <>
-                    <span style={{ fontSize: 13, fontWeight: groupActive ? 500 : 400, marginLeft: 10 }}>Accounts Receivable</span>
-                    <ChevronRight size={13} className="ml-auto" style={{ opacity: 0.5, transform: open ? "rotate(90deg)" : "none", transition: "transform 150ms" }} />
+                    <span style={{ fontSize: 13, fontWeight: groupActive ? 500 : 400, marginLeft: 10, whiteSpace: "nowrap" }}>Accounts Receivable</span>
+                    <ChevronRight size={15} className="ml-auto flex-shrink-0" style={{ opacity: 0.75, minWidth: 15, transform: open ? "rotate(90deg)" : "none", transition: "transform 150ms" }} />
                   </>
                 )}
               </button>

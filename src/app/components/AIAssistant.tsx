@@ -1595,6 +1595,7 @@ function getPageConfig(page: string): PageConfig {
       };
     case "Accounts Receivable":
     case "AR Overview":
+    case "AR Inbox":
     case "AR Open Items":
     case "Customer":
       return {

@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
-import { ArrowUpFromLine, Undo2, X } from "lucide-react";
+import { ArrowUpFromLine, Sparkles, Undo2, X } from "lucide-react";
+import { useActivity } from "../contexts";
 import { arVersion, canPost, fmtInrFull, getPosting, getReconciliation, postToErp, reverseClearing, subscribeAr } from "./arStore";
 import { PostingBadge, SectionCard } from "./arUi";
 import type { ArInvoice } from "./types";
@@ -27,33 +28,31 @@ const btn = (primary: boolean, danger = false): React.CSSProperties => ({
   color: primary ? (danger ? "#fff" : "var(--background)") : "var(--foreground)",
 });
 
-export function useArPosting(inv: ArInvoice) {
+// Opens the AI workspace (docked left or right, the user's choice) with this invoice as its context.
+export function useGoToWorkbench(inv: ArInvoice) {
+  const { openActivity, setActivePanel } = useActivity();
+  return () => {
+    openActivity({ type: "AR Invoice", id: inv.invoiceNo, status: inv.recon, createdBy: "Alex Johnson", createdDate: inv.invoiceDate });
+    setActivePanel("ai"); // openActivity opens the activity panel; the workbench lives in the AI panel
+  };
+}
+
+export function GoToWorkbenchButton({ inv, compact }: { inv: ArInvoice; compact?: boolean }) {
+  const go = useGoToWorkbench(inv);
+  return (
+    <button onClick={go} className="flex items-center gap-1.5" style={btn(true)} title="Open this invoice in the Workbench (AI panel)">
+      <Sparkles size={13} /> {compact ? "Workbench" : "Go to Workbench"}
+    </button>
+  );
+}
+
+// ERP posting status inside the invoice detail. Posting itself happens in the Workbench.
+export function PostingSection({ inv }: { inv: ArInvoice }) {
   useSyncExternalStore(subscribeAr, arVersion, arVersion);
   const info = getPosting(inv);
-  const rec = getReconciliation(inv);
   const gate = canPost(inv);
-  const [dlg, setDlg] = useState<"post" | "reverse" | null>(null);
-  const [reason, setReason] = useState("");
-
-  const action =
-    info.status === "Posted" ? (
-      <button onClick={() => { setReason(""); setDlg("reverse"); }} className="flex items-center gap-1.5" style={btn(false)}>
-        <Undo2 size={13} /> Request clearing reversal
-      </button>
-    ) : (
-      <button
-        onClick={() => setDlg("post")}
-        disabled={!gate.ok}
-        title={gate.ok ? undefined : gate.reason}
-        className="flex items-center gap-1.5"
-        style={{ ...btn(true), opacity: gate.ok ? 1 : 0.4, cursor: gate.ok ? "pointer" : "not-allowed" }}
-      >
-        <ArrowUpFromLine size={13} /> Post to ERP
-      </button>
-    );
-
-  const section = (
-    <SectionCard title="ERP posting" right={<PostingBadge status={info.status} />}>
+  return (
+    <SectionCard title="Next action" right={<PostingBadge status={info.status} />}>
       <div className="flex flex-col gap-2" style={{ fontSize: 12.5 }}>
         {info.status === "Posted" ? (
           <>
@@ -61,15 +60,11 @@ export function useArPosting(inv: ArInvoice) {
             <p style={{ color: "var(--muted-foreground)" }}>Posted amount {fmtInrFull(info.postedAmount ?? 0)}</p>
           </>
         ) : (
-          <>
-            {!gate.ok && <p style={{ color: "var(--muted-foreground)" }}>{gate.reason}</p>}
-            {gate.ok && inv.recon === "Partially Matched" && (
-              <p style={{ color: "#f59e0b" }}>Partially matched: only {fmtInrFull(rec.matchedTotal)} will post; {fmtInrFull(rec.balance)} stays open.</p>
-            )}
-            {gate.ok && inv.recon !== "Partially Matched" && <p style={{ color: "var(--muted-foreground)" }}>Ready to post to the ERP.</p>}
-          </>
+          <p style={{ color: "var(--muted-foreground)" }}>
+            {gate.ok ? "Open the Workbench to review everything and post to the ERP." : gate.reason}
+          </p>
         )}
-        <div style={{ marginTop: 6 }}>{action}</div>
+        <div style={{ marginTop: 6 }}><GoToWorkbenchButton inv={inv} /></div>
         {info.events.length > 0 && (
           <div style={{ marginTop: 4 }}>
             <p style={{ ...label, marginBottom: 2 }}>Activity</p>
@@ -82,6 +77,35 @@ export function useArPosting(inv: ArInvoice) {
         )}
       </div>
     </SectionCard>
+  );
+}
+
+// Used by the Workbench: the only place where Post to ERP and the clearing reversal exist.
+// `reviewed` is the user's confirmation that they have seen all the details.
+export function useArPosting(inv: ArInvoice, reviewed: boolean) {
+  useSyncExternalStore(subscribeAr, arVersion, arVersion);
+  const info = getPosting(inv);
+  const rec = getReconciliation(inv);
+  const base = canPost(inv);
+  const gate: { ok: boolean; reason?: string } = !base.ok ? base : reviewed ? base : { ok: false, reason: "Confirm that you have reviewed all the details first." };
+  const [dlg, setDlg] = useState<"post" | "reverse" | null>(null);
+  const [reason, setReason] = useState("");
+
+  const postButton = (
+    <button
+      onClick={() => setDlg("post")}
+      disabled={!gate.ok}
+      title={gate.ok ? undefined : gate.reason}
+      className="flex items-center gap-1.5"
+      style={{ ...btn(true), opacity: gate.ok ? 1 : 0.4, cursor: gate.ok ? "pointer" : "not-allowed" }}
+    >
+      <ArrowUpFromLine size={13} /> Post to ERP
+    </button>
+  );
+  const reverseButton = (
+    <button onClick={() => { setReason(""); setDlg("reverse"); }} className="flex items-center gap-1.5" style={btn(false)}>
+      <Undo2 size={13} /> Request clearing reversal
+    </button>
   );
 
   const dialogs = (
@@ -138,5 +162,5 @@ export function useArPosting(inv: ArInvoice) {
     </>
   );
 
-  return { action, section, dialogs };
+  return { gate, base, postButton, reverseButton, dialogs, info, rec, openPost: () => setDlg("post"), openReverse: () => { setReason(""); setDlg("reverse"); } };
 }

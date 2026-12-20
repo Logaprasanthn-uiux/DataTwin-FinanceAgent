@@ -18,6 +18,7 @@ import { FSCPPage } from "./components/pages/FSCPPage";
 import { FSCPUploadHistoryPage } from "./components/pages/fscp/FSCPUploadHistoryPage";
 import { UserProfile } from "./components/UserProfile";
 import { AROverviewPage } from "./ar/AROverviewPage";
+import { ARInboxPage } from "./ar/ARInboxPage";
 import { AROpenItemsPage } from "./ar/AROpenItemsPage";
 import { ARCustomersPage } from "./ar/ARCustomersPage";
 import { getArCompany, setArCompany } from "./ar/bucketConfig";
@@ -86,6 +87,7 @@ const pageTitles: Record<string, string> = {
   RFQ: "RFQ",
   "Accounts Payable": "Accounts Payable",
   "AR Overview": "Overview",
+  "AR Inbox": "AR Inbox",
   "AR Open Items": "Open Items",
   Customer: "Customer",
   Cockpit: "Financial Statement Close Process",
@@ -115,7 +117,7 @@ export default function App() {
   }
 
   const [activePanel, setActivePanel] = useState<"ai" | "activity" | null>(null);
-  const [dockPosition, setDockPosition] = useState<"left" | "right">("left");
+  const [dockPosition, setDockPosition] = useState<"left" | "right">("right");
   const [currentUser, setCurrentUser] = useState<string>("Alex Johnson");
   const [activeRecord, setActiveRecord] = useState<ActivityRecord | null>(null);
   const [activeDetailRecord, setActiveDetailRecord] = useState<{ type: string; id: string; status?: string } | null>(null);
@@ -420,6 +422,8 @@ export default function App() {
         return <InboxPage items={inboxItems} setItems={setInboxItems} onNavigate={handleNavigate} />;
       case "AR Overview":
         return <AROverviewPage />;
+      case "AR Inbox":
+        return <ARInboxPage />;
       case "AR Open Items":
         return <AROpenItemsPage />;
       case "Customer":
@@ -523,10 +527,10 @@ export default function App() {
               <h1 style={{ fontSize: 15, fontWeight: 600, color: "var(--foreground)", letterSpacing: "-0.01em" }}>
                 {pageTitles[active]}
               </h1>
-              {["Overview", "Inbox", "AR Overview", "AR Open Items", "Customer", "Approvals", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Cockpit", "Upload History"].includes(active) && (
+              {["Overview", "Inbox", "AR Overview", "AR Inbox", "AR Open Items", "Customer", "Approvals", "Vendor", "Purchase Order", "Bill", "Item", "Goods and Services", "Cockpit", "Upload History"].includes(active) && (
                 <>
                   <span style={{ color: "var(--border)", fontSize: 18 }}>/</span>
-                  {["AR Overview", "AR Open Items", "Customer"].includes(active)
+                  {["AR Overview", "AR Inbox", "AR Open Items", "Customer"].includes(active)
                     ? <CompanySwitch value={getArCompany()} onChange={setArCompany} />
                     : <CompanySwitch />}
                 </>

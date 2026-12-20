@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlarmClock, CalendarClock, ChevronRight, CircleDollarSign, Settings2 } from "lucide-react";
+import { AlarmClock, CalendarClock, ChevronRight, CircleDollarSign, HandCoins, Landmark, Settings2, TrendingUp } from "lucide-react";
 import { arVersion, fmtInr, fmtInrFull, getDashboard, getScope, subscribeAr } from "./arStore";
 import { ARBucketSettings, type BucketList } from "./ARBucketSettings";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
@@ -44,14 +44,17 @@ function PeriodSwitch({ value, onChange }: { value: Period; onChange: (p: Period
   );
 }
 
-function Term({ label, value, sign }: { label: string; value: number; sign?: "+" | "−" | "=" }) {
+function Indicator({ label, value, sign, icon: Icon, color, strong }: { label: string; value: number; sign?: "+" | "−" | "="; icon: typeof Landmark; color: string; strong?: boolean }) {
   return (
-    <div className="flex items-center gap-4">
-      {sign && <span style={{ fontSize: 22, fontWeight: 300, color: "var(--muted-foreground)" }}>{sign}</span>}
-      <div>
-        <p style={{ fontSize: 11, fontWeight: 600, color: "var(--muted-foreground)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</p>
-        <p title={fmtInrFull(value)} style={{ fontSize: 20, fontWeight: 700, color: "var(--foreground)", marginTop: 2 }}>{fmtInr(value)}</p>
+    <div className="rounded-lg px-4 py-3 flex flex-col gap-2" style={{ background: strong ? `${color}0f` : "var(--background)", border: `1px solid ${strong ? `${color}55` : "var(--border)"}` }}>
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-2" style={{ fontSize: 11, fontWeight: 600, color: strong ? color : "var(--muted-foreground)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+          <span className="flex items-center justify-center rounded-md" style={{ width: 24, height: 24, background: `${color}1a`, color }}><Icon size={14} /></span>
+          {label}
+        </span>
+        {sign && <span className="flex items-center justify-center rounded-full" style={{ width: 20, height: 20, fontSize: 13, fontWeight: 600, background: "var(--muted)", color: "var(--muted-foreground)" }}>{sign}</span>}
       </div>
+      <p title={fmtInrFull(value)} style={{ fontSize: 24, fontWeight: 700, color: strong ? color : "var(--foreground)", lineHeight: 1.1 }}>{fmtInr(value)}</p>
     </div>
   );
 }
@@ -64,15 +67,15 @@ function BucketRow({ b, max, color, onOpen, selected }: { b: BucketSummary; max:
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
-      className="grid items-center gap-3 cursor-pointer rounded hover:bg-secondary/60"
-      style={{ gridTemplateColumns: "120px 1fr 78px 34px 14px", padding: "6px 4px", margin: "0 -4px", background: selected ? `${color}14` : undefined, outline: selected ? `1px solid ${color}55` : "none" }}
+      className="ar-bucket grid items-center gap-3 cursor-pointer rounded hover:bg-secondary/60"
+      style={{ padding: "6px 4px", margin: "0 -4px", background: selected ? `${color}14` : undefined, outline: selected ? `1px solid ${color}55` : "none" }}
     >
-      <span style={{ fontSize: 12, color: "var(--foreground)", whiteSpace: "nowrap" }}>{b.label}</span>
-      <div className="rounded-full overflow-hidden" style={{ height: 8, background: "var(--muted)" }}>
+      <span className="truncate" title={b.label} style={{ fontSize: 12, color: "var(--foreground)" }}>{b.label}</span>
+      <div className="ar-bar rounded-full overflow-hidden" style={{ height: 6, background: "var(--muted)" }}>
         <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 999, minWidth: b.value > 0 ? 4 : 0 }} />
       </div>
-      <span title={fmtInrFull(b.value)} style={{ fontSize: 12, fontWeight: 600, textAlign: "right", color: "var(--foreground)" }}>{fmtInr(b.value)}</span>
-      <span style={{ fontSize: 11, color: "var(--muted-foreground)", textAlign: "right" }}>{b.count}</span>
+      <span title={fmtInrFull(b.value)} style={{ fontSize: 12, fontWeight: 600, textAlign: "right", color: "var(--foreground)", whiteSpace: "nowrap" }}>{fmtInr(b.value)}</span>
+      <span style={{ fontSize: 11, color: "var(--muted-foreground)", textAlign: "right", minWidth: 18 }}>{b.count}</span>
       <ChevronRight size={14} style={{ color: selected ? color : "var(--muted-foreground)" }} />
     </div>
   );
@@ -105,7 +108,7 @@ function CategoryCard({
 }) {
   const max = buckets ? Math.max(...buckets.map((b) => b.value), 1) : 1;
   return (
-    <div className="rounded-xl px-5 py-4 flex flex-col" style={{ background: "var(--card)", border: "1px solid var(--border)" }}>
+    <div className="ar-card rounded-xl px-5 py-4 flex flex-col min-w-0" style={{ background: "var(--card)", border: "1px solid var(--border)", containerType: "inline-size" }}>
       <div className="flex items-center justify-between cursor-pointer" onClick={() => onOpen(scopeAll)} title="View all customers in this group">
         <span className="flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: 600, color, textTransform: "uppercase", letterSpacing: "0.05em" }}><Icon size={15} />{title}</span>
         <span className="flex items-center gap-2" style={{ fontSize: 11, color: scope === scopeAll ? color : "var(--muted-foreground)", fontWeight: 500 }}>
@@ -153,15 +156,23 @@ export function AROverviewPage() {
     if (scope) drillRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [scope]);
 
+  // Overdue first: it is the urgent one, then Due today, then Not Due.
   const parts = [
-    { label: "Not Due", value: d.notDue.value, color: AR_COLORS.notDue },
-    { label: "Due today", value: d.dueToday.value, color: AR_COLORS.dueToday },
     { label: "Overdue", value: d.overdue.value, color: AR_COLORS.overdue },
+    { label: "Due today", value: d.dueToday.value, color: AR_COLORS.dueToday },
+    { label: "Not Due", value: d.notDue.value, color: AR_COLORS.notDue },
   ];
   const total = parts.reduce((s, p) => s + p.value, 0) || 1;
 
   return (
     <main className="flex-1 overflow-y-auto px-8 py-6 flex flex-col gap-5">
+      <style>{`
+        .ar-bucket { grid-template-columns: minmax(0, 1fr) minmax(16px, 64px) auto auto 14px; }
+        @container (max-width: 270px) {
+          .ar-bucket { grid-template-columns: minmax(0, 1fr) auto auto 14px; gap: 8px; }
+          .ar-bar { display: none; }
+        }
+      `}</style>
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <Segmented<"dashboard" | "flash"> items={[{ id: "dashboard" as const, label: "Dashboard" }, { id: "flash" as const, label: "Flash Report" }]} value={view} onChange={setView} />
@@ -183,14 +194,14 @@ export function AROverviewPage() {
           <span style={{ fontSize: 11, fontWeight: 600, color: AR_COLORS.neutral, textTransform: "uppercase", letterSpacing: "0.05em" }}>Total Outstanding</span>
           <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>· {d.outstandingCount} open invoices</span>
         </div>
-        <div className="flex items-center flex-wrap gap-x-8 gap-y-3">
-          <Term label="Opening" value={d.opening} />
-          <Term label="Sales" value={d.sales} sign="+" />
-          <Term label="Collected" value={d.collected} sign="−" />
-          <Term label="Total Outstanding" value={d.totalOutstanding} sign="=" />
+        <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+          <Indicator label="Opening" value={d.opening} icon={Landmark} color="#6b7280" />
+          <Indicator label="Sales" value={d.sales} sign="+" icon={TrendingUp} color="#4f6ef7" />
+          <Indicator label="Collected" value={d.collected} sign="−" icon={HandCoins} color="#16a34a" />
+          <Indicator label="Outstanding" value={d.totalOutstanding} sign="=" icon={CircleDollarSign} color={AR_COLORS.neutral} strong />
         </div>
 
-        <div className="flex rounded-full overflow-hidden mt-5" style={{ height: 10, background: "var(--muted)" }}>
+        <div className="flex rounded-full overflow-hidden mt-5" style={{ height: 6, background: "var(--muted)" }}>
           {parts.map((p) => (
             <div key={p.label} title={`${p.label}: ${fmtInrFull(p.value)}`} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />
           ))}
@@ -206,10 +217,10 @@ export function AROverviewPage() {
       </div>
 
       {/* Split */}
-      <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", alignItems: "start" }}>
-        <CategoryCard title="Not Due" hint="due date ahead" color={AR_COLORS.notDue} icon={CalendarClock} value={d.notDue.value} count={d.notDue.count} buckets={d.notDue.buckets} scope={scope} onOpen={setScope} scopeAll="nd-all" onConfigure={() => setConfigOpen("notDue")} />
-        <CategoryCard title="Due today" hint="falls due today" color={AR_COLORS.dueToday} icon={AlarmClock} value={d.dueToday.value} count={d.dueToday.count} scope={scope} onOpen={setScope} scopeAll="due-today" />
+      <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(3, minmax(190px, 1fr))", alignItems: "start" }}>
         <CategoryCard title="Overdue" hint="past due date" color={AR_COLORS.overdue} icon={AlarmClock} value={d.overdue.value} count={d.overdue.count} buckets={d.overdue.buckets} scope={scope} onOpen={setScope} scopeAll="od-all" onConfigure={() => setConfigOpen("overdue")} />
+        <CategoryCard title="Due today" hint="falls due today" color={AR_COLORS.dueToday} icon={AlarmClock} value={d.dueToday.value} count={d.dueToday.count} scope={scope} onOpen={setScope} scopeAll="due-today" />
+        <CategoryCard title="Not Due" hint="due date ahead" color={AR_COLORS.notDue} icon={CalendarClock} value={d.notDue.value} count={d.notDue.count} buckets={d.notDue.buckets} scope={scope} onOpen={setScope} scopeAll="nd-all" onConfigure={() => setConfigOpen("notDue")} />
       </div>
 
       {scope && (

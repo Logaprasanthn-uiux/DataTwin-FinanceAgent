@@ -3,7 +3,10 @@ import { Sparkles, X, Activity, BotMessageSquare, PanelLeft, PanelRight } from "
 import { PanelContext, useActivity, WorkspaceContextInfo } from "../contexts";
 import { AIAssistant } from "./AIAssistant";
 import { ActivityWorkspace } from "./ActivityWorkspace";
+import { ARWorkbench } from "../ar/ARWorkbench";
 import { resolveWorkspaceContext } from "../utils/workspaceContextResolver";
+
+const AR_PAGES = ["AR Overview", "AR Inbox", "AR Open Items", "Customer"];
 
 interface AIWorkspaceProps {
   onNavigate: (page: string, highlightId?: string, mode?: string) => void;
@@ -43,6 +46,14 @@ export function AIWorkspace({
   };
 
   const isLeft = dockPosition === "left";
+
+  // AR invoices opened through "Go to Workbench" swap the copilot's context to the Workbench.
+  const isArWorkbench = activeRecord?.type === "AR Invoice" && AR_PAGES.includes(activePage ?? "");
+  const body = isArWorkbench && activeRecord ? (
+    <ARWorkbench invoiceNo={activeRecord.id} />
+  ) : (
+    <AIAssistant isEmbedded={true} onNavigate={onNavigate} activePage={activePage} currentContext={currentContext} />
+  );
 
   return (
     <div
@@ -112,7 +123,7 @@ export function AIWorkspace({
                   <BotMessageSquare size={14} />
                 </div>
                 <div className="flex flex-col flex-1 min-w-0">
-                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--foreground)" }}>AI Workspace</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--foreground)" }}>{isArWorkbench ? "AR Workbench" : "AI Workspace"}</span>
                   {activeRecord ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10 }}>
                       <span style={{ color: "var(--muted-foreground)" }}>{activeRecord.type}</span>
@@ -172,12 +183,7 @@ export function AIWorkspace({
 
               {/* Content Body */}
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-                <AIAssistant 
-                  isEmbedded={true} 
-                  onNavigate={onNavigate} 
-                  activePage={activePage} 
-                  currentContext={currentContext} 
-                />
+                {body}
               </div>
             </div>
           )}
@@ -208,7 +214,7 @@ export function AIWorkspace({
                   <BotMessageSquare size={14} />
                 </div>
                 <div className="flex flex-col flex-1 min-w-0">
-                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--foreground)" }}>AI Workspace</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--foreground)" }}>{isArWorkbench ? "AR Workbench" : "AI Workspace"}</span>
                   {activeRecord ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10 }}>
                       <span style={{ color: "var(--muted-foreground)" }}>{activeRecord.type}</span>
@@ -268,12 +274,7 @@ export function AIWorkspace({
 
               {/* Content Body */}
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-                <AIAssistant 
-                  isEmbedded={true} 
-                  onNavigate={onNavigate} 
-                  activePage={activePage} 
-                  currentContext={currentContext} 
-                />
+                {body}
               </div>
             </div>
           )}

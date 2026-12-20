@@ -57,10 +57,11 @@ function build() {
   const payments: ArPayment[] = [];
   let seq = 1;
 
-  const add = (ageDays: number, termDays: number, paidRatio: number) => {
+  const add = (ageDays: number, termDays: number, paidRatio: number, forced?: ArCustomer) => {
     const n = seq++;
     const id = `INV-${String(n).padStart(4, "0")}`;
-    const customer = CUSTOMERS[Math.floor(rnd() * rnd() * CUSTOMERS.length)]; // skewed: top customers carry many invoices
+    const picked = CUSTOMERS[Math.floor(rnd() * rnd() * CUSTOMERS.length)]; // skewed: top customers carry many invoices
+    const customer = forced ?? picked;
     const amount = Math.round((25000 + rnd() * 875000) / 1000) * 1000;
     const invoiceDate = offset(-ageDays);
     const recon = reconFor(paidRatio);
@@ -94,6 +95,13 @@ function build() {
   [200, 215, 260, 330].forEach((a) => add(a, 45, 0));
   [3, 9, 14].forEach((a) => add(a, 60, 0)); // not yet due
   [1, 5, 12].forEach((a) => add(a, 90, 0)); // long terms: due in 60+ days
+
+  // Three high-volume customers carry 6+ invoices in the common buckets, so "Show all" has something to show.
+  [CUSTOMERS[0], CUSTOMERS[1], CUSTOMERS[2]].forEach((c, ci) => {
+    [34, 38, 42, 46, 50, 54, 58, 62].forEach((a, i) => add(a + ci, 30, i % 4 === 3 ? 0.4 : 0, c)); // overdue 1–30 days
+    [66, 71, 76, 81, 86, 90, 95].forEach((a, i) => add(a + ci, 30, i % 3 === 2 ? 0.5 : 0, c)); // overdue 31–60 days
+    [2, 6, 10, 14, 18, 22, 26].forEach((a, i) => add(a + ci, 30, i % 4 === 3 ? 0.4 : 0, c)); // not due, 1–30 days
+  });
 
   return { invoices, payments };
 }
