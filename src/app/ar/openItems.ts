@@ -153,12 +153,29 @@ export function bookTax(id: string) {
   notifyAr();
 }
 
-/** Invoices without a PO link are the invoice-side open items. Deterministic mock: every third invoice has no PO. */
-const noPo = (inv: ArInvoice) => Number(inv.id.slice(4)) % 3 === 0;
+/** Invoices without a PO link are the invoice-side open items. Deterministic mock: every third invoice has no PO until one is linked. */
+const poLinks = new Map<string, string>(); // invoiceId -> PO number, or "EXCEPTION" when approved without a PO
+export const isNoPo = (inv: ArInvoice) => Number(inv.id.slice(4)) % 3 === 0 && !poLinks.has(inv.id);
+export const linkedPo = (inv: ArInvoice) => poLinks.get(inv.id);
+export function linkPo(invoiceId: string, po: string) {
+  poLinks.set(invoiceId, po);
+  notifyAr();
+}
+export interface PoCandidate { po: string; date: string; amount: number; match: "Exact" | "Close" | "Weak"; note: string }
+/** Mock PO search: the customer's POs nearest the invoice (same customer, close in value and date). */
+export function poCandidates(inv: ArInvoice): PoCandidate[] {
+  const n = Number(inv.id.slice(4));
+  const d = (days: number) => iso(new Date(Date.parse(inv.invoiceDate) - days * 86400000));
+  return [
+    { po: `PO-2026-${8000 + n}`, date: d(21), amount: inv.amount, match: "Exact", note: "Same customer, same value, raised 3 weeks before the invoice" },
+    { po: `PO-2026-${8300 + n}`, date: d(40), amount: Math.round(inv.amount * 1.06 / 1000) * 1000, match: "Close", note: "Same customer, value 6% higher, possibly a revised PO" },
+    { po: `PO-2026-${8600 + n}`, date: d(75), amount: Math.round(inv.amount * 0.55 / 1000) * 1000, match: "Weak", note: "Same customer, covers about half the value" },
+  ];
+}
 export type InvoiceMode = "partial" | "none";
 export function getOpenInvoices(mode: InvoiceMode): ArInvoice[] {
   return getInvoices().filter((inv) => {
-    if (!noPo(inv) || outstandingNow(inv) <= 0) return false;
+    if (!isNoPo(inv) || outstandingNow(inv) <= 0) return false;
     const paid = getInvoicePayments(inv.id).length > 0;
     return mode === "partial" ? paid : !paid;
   });

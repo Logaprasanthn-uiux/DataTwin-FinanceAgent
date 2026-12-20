@@ -1,10 +1,12 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { Check, Sparkles } from "lucide-react";
 import { useActivity } from "../contexts";
-import { arVersion, fmtDate, fmtInrFull, getPosting, subscribeAr, toOpenInvoice } from "./arStore";
+import { arVersion, fmtDate, fmtInrFull, getInvoicePayments, outstandingNow, subscribeAr, toOpenInvoice } from "./arStore";
+import { tdsFor } from "./inbox";
+import type { ArInvoice } from "./types";
 import { InvoiceDetail } from "./ARDrilldown";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
-import { PostingBadge, ReconBadge, Segmented } from "./arUi";
+import { AR_COLORS, ReconBadge, Segmented } from "./arUi";
 import {
   OPEN_TABS, RANGES, bankDone, certByA26, customerName, get26asRows, getBankRows, getOnAccountRows, getOpenInvoices, getTdsRows, inRange, onAccUnadjusted, tdsMatch, tdsShortfall,
   type A26Row, type BankRow, type InvoiceMode, type OnAccountRow, type OpenTab, type RangeId, type TdsRow,
@@ -19,12 +21,12 @@ const num: React.CSSProperties = { textAlign: "right" };
 const mono: React.CSSProperties = { fontFamily: "var(--font-mono)", fontSize: 12 };
 
 // Opens the AI panel (the Workbench) with this receipt as its context. Posting happens there, not in the table.
-function WorkbenchBtn({ type, id, status }: { type: "AR Receipt" | "AR Tax"; id: string; status: string }) {
+function WorkbenchBtn({ type, id, status }: { type: "AR Receipt" | "AR Tax" | "AR Invoice"; id: string; status: string }) {
   const { openActivity, setActivePanel } = useActivity();
   return (
     <button
       onClick={() => { openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: new Date().toISOString().slice(0, 10) }); setActivePanel("ai"); }}
-      title={type === "AR Tax" ? "Review this tax record and book it in the Workbench" : "Review this receipt and clear it against invoices in the Workbench"}
+      title={type === "AR Tax" ? "Review this tax record and book it in the Workbench" : type === "AR Invoice" ? "Find and link the purchase order in the Workbench" : "Review this receipt and clear it against invoices in the Workbench"}
       className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
       style={{ fontSize: 12, fontWeight: 500, border: "1px solid var(--border)", background: "none", color: "var(--foreground)", cursor: "pointer" }}
     >
@@ -92,11 +94,13 @@ export function AROpenItemsPage() {
   const tdsAll = useMemo(() => getTdsRows().filter((r) => inRange(r.date, range)), [range, ver]);
   const a26 = showDone ? a26All : a26All.filter((r) => !r.booked);
   const tds = showDone ? tdsAll : tdsAll.filter((r) => !r.booked);
-  const invoices = useMemo(() => getOpenInvoices(mode).filter((i) => inRange(i.invoiceDate, range)), [mode, range]);
+  const invoices = useMemo(() => getOpenInvoices(mode).filter((i) => inRange(i.invoiceDate, range)), [mode, range, ver]);
   const selected = invoices.find((i) => i.id === invoiceId) ?? null;
+  const partialN = useMemo(() => getOpenInvoices("partial").filter((i) => inRange(i.invoiceDate, range)).length, [range, ver]);
+  const noneN = useMemo(() => getOpenInvoices("none").filter((i) => inRange(i.invoiceDate, range)).length, [range, ver]);
 
   const counts: Record<OpenTab, number> = {
-    Bank: bankAll.filter((r) => !bankDone(r)).length, "On Account": onAccAll.filter((r) => onAccUnadjusted(r) > 0).length, Invoice: getOpenInvoices("partial").filter((i) => inRange(i.invoiceDate, range)).length + getOpenInvoices("none").filter((i) => inRange(i.invoiceDate, range)).length,
+    Bank: bankAll.filter((r) => !bankDone(r)).length, "On Account": onAccAll.filter((r) => onAccUnadjusted(r) > 0).length, Invoice: partialN + noneN,
     "26AS": a26All.filter((r) => !r.booked).length, TDS: tdsAll.filter((r) => !r.booked).length,
   };
 
@@ -163,30 +167,36 @@ export function AROpenItemsPage() {
 
       {tab === "Invoice" && (
         <>
-          <div>
-            <Segmented items={[{ id: "partial" as InvoiceMode, label: "Partially Received" }, { id: "none" as InvoiceMode, label: "Yet to be Received" }]} value={mode} onChange={(m) => { setMode(m); setInvoiceId(null); }} />
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <Segmented items={[{ id: "partial" as InvoiceMode, label: `Partially received · ${partialN}` }, { id: "none" as InvoiceMode, label: `Yet to be received · ${noneN}` }]} value={mode} onChange={(m) => { setMode(m); setInvoiceId(null); }} />
+            <p style={{ fontSize: 12, color: "var(--muted-foreground)" }}>These invoices have no purchase order linked. An invoice leaves this list once a PO is linked in the Workbench.</p>
           </div>
           <div className="flex gap-4 items-start">
-            <div className="min-w-0" style={{ flex: selected ? "1 1 0" : "1 1 100%" }}>
-              <DataTable
+            <div className="min-w-0" style={{ flex: selected ? "1 1 0" : "1 1 100%", minWidth: selected ? 280 : undefined }}>
+              <DataTable<ArInvoice>
                 rows={invoices}
                 selectedId={invoiceId ?? undefined}
                 onRow={(r) => setInvoiceId(r.id)}
                 cols={[
                   { label: "Invoice No.", cell: (r) => <span style={{ color: "#6b8cff", fontWeight: 500 }}>{r.invoiceNo}</span> },
-                  { label: "Invoice Date", cell: (r) => fmtDate(r.invoiceDate) },
+                  ...(selected ? [] : [{ label: "Invoice Date", cell: (r: ArInvoice) => fmtDate(r.invoiceDate) }]),
                   { label: "Customer", cell: (r) => customerName(r) },
-                  { label: "Gross Amount", right: true, cell: (r) => fmtInrFull(r.amount) },
-                  { label: "TDS Amount", right: true, cell: (r) => fmtInrFull(Math.round(r.amount * 0.02)) },
-                  { label: "Advance Adjusted", right: true, cell: () => fmtInrFull(0) },
-                  { label: "Net Invoice Amount", right: true, cell: (r) => <b>{fmtInrFull(r.amount - Math.round(r.amount * 0.02))}</b> },
-                  { label: "Reconciliation", cell: (r) => <ReconBadge status={r.recon} /> },
-                  { label: "ERP", cell: (r) => <PostingBadge status={getPosting(r).status} /> },
+                  ...(selected ? [] : [
+                    { label: "Gross Amount", right: true, cell: (r: ArInvoice) => fmtInrFull(r.amount) },
+                    { label: "TDS", right: true, cell: (r: ArInvoice) => { const t = tdsFor(r, r.amount - outstandingNow(r)); return t ? fmtInrFull(t) : "—"; } },
+                    { label: "Received", cell: (r: ArInvoice) => <Progress done={r.amount - outstandingNow(r)} total={r.amount} /> },
+                    { label: "Due", cell: (r: ArInvoice) => { const d = toOpenInvoice(r).daysPastDue; return <span style={{ color: d > 0 ? AR_COLORS.overdue : "var(--muted-foreground)" }}>{d === 0 ? "Due today" : d > 0 ? `${d} days overdue` : `Due in ${-d} days`}</span>; } },
+                  ]),
+                  { label: "Balance", right: true, cell: (r) => <b>{fmtInrFull(Math.max(0, outstandingNow(r) - tdsFor(r, r.amount - outstandingNow(r))))}</b> },
+                  ...(selected ? [] : [
+                    { label: "Reconciliation", cell: (r: ArInvoice) => <ReconBadge status={r.recon} /> },
+                    { label: "Action", cell: (r: ArInvoice) => <span onClick={(e) => e.stopPropagation()}><WorkbenchBtn type="AR Invoice" id={r.invoiceNo} status={r.recon} /></span> },
+                  ]),
                 ]}
               />
             </div>
             {selected && (
-              <div className="rounded-xl overflow-auto min-w-0 p-4" style={{ flex: "0 0 440px", background: "var(--background)", border: "1px solid var(--border)", maxHeight: 560 }}>
+              <div className="rounded-xl overflow-auto min-w-0 p-4" style={{ flex: "0 1 440px", minWidth: 330, background: "var(--background)", border: "1px solid var(--border)", maxHeight: 560 }}>
                 <InvoiceDetail item={toOpenInvoice(selected)} />
               </div>
             )}

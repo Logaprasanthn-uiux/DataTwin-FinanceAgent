@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ArrowUpFromLine, CheckCircle2, FileSearch, FileText, Hand, Landmark, Lock, Mail, Search, Send, ShieldCheck, Undo2 } from "lucide-react";
 import { arVersion, canPost, customerOpenInvoices, fmtDate, fmtInrFull, getCustomer, getInvoices, getReconciliation, outstandingNow, postToErp, subscribeAr, toOpenInvoice } from "./arStore";
-import { a26ByTds, accountBankReceipt, adjustOnAccount, bankByContext, bankUnapplied, bookTax, certByA26, clearBankReceipt, onAccBySap, onAccUnadjusted, taxByContext, type A26Row, type TdsRow } from "./openItems";
+import { a26ByTds, accountBankReceipt, adjustOnAccount, bankByContext, bankUnapplied, bookTax, certByA26, clearBankReceipt, isNoPo, linkedPo, linkPo, onAccBySap, onAccUnadjusted, poCandidates, taxByContext, type A26Row, type TdsRow } from "./openItems";
 import { btn, Modal, useArPosting } from "./ARPosting";
 import { getInboxPayment, type InboxPayment } from "./inbox";
 import { PostingBadge, ReconBadge } from "./arUi";
@@ -26,6 +26,10 @@ function Workbench({ inv }: { inv: ArInvoice }) {
   const customer = getCustomer(inv.customerId);
   const item = toOpenInvoice(inv);
   const [reviewed, setReviewed] = useState(false);
+  const noPo = isNoPo(inv);
+  const poDone = linkedPo(inv);
+  const cands = useMemo(() => poCandidates(inv), [inv]);
+  const [poPick, setPoPick] = useState(cands[0].po);
   const p = useArPosting(inv, reviewed);
   const { rec, info } = p;
   const posted = info.status === "Posted";
@@ -69,6 +73,7 @@ function Workbench({ inv }: { inv: ArInvoice }) {
     pills.push({ id: "doc", label: "Request missing document", icon: FileSearch, run: () => ask("Request missing document", `Drafted a request to ${cname} for the remittance advice for ${inv.invoiceNo} (mock, not sent).`) });
     if (inv.recon === "Unmatched") pills.push({ id: "find", label: "Search AR Inbox", icon: Search, run: () => ask("Search AR Inbox", `Searching the AR Inbox for emails from ${cname} around ${fmtDate(inv.dueDate)}. The inbox screen arrives in the next phase.`) });
   }
+  if (noPo) pills.unshift({ id: "po", label: "Find purchase order", icon: Search, run: () => ask("Find purchase order", `${cands.length} purchase orders from ${cname} are close to ${inv.invoiceNo}. ${cands[0].po} matches on value and date, so I suggest linking it (see the Purchase order card below).`) });
   pills.push({ id: "why", label: "Explain variance", icon: FileText, run: () => ask("Explain variance", rec.reason ? `${rec.reason} Matched ${fmtInrFull(rec.matchedTotal)} of ${fmtInrFull(inv.amount)}; balance ${fmtInrFull(rec.balance)}.` : `Fully matched: ${fmtInrFull(rec.matchedTotal)} of ${fmtInrFull(inv.amount)}, no variance.`) });
   pills.push({ id: "mail", label: `Draft email to ${cname.split(" ")[0]}`, icon: Mail, run: () => ask(`Draft email to ${cname}`, `Subject: ${inv.invoiceNo} · ${fmtInrFull(item.outstanding)} outstanding\n\nHello, our records show ${fmtInrFull(item.outstanding)} outstanding on ${inv.invoiceNo}, due ${fmtDate(inv.dueDate)}. Please share the payment advice or confirm the payment date. Thank you.`) });
   if (!posted && (inv.recon === "Needs Review" || inv.recon === "Unmatched")) {
@@ -119,6 +124,35 @@ function Workbench({ inv }: { inv: ArInvoice }) {
             );
           })}
         </div>
+
+        {(noPo || poDone) && (
+          <div className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>
+            <p style={lbl}>Purchase order</p>
+            {poDone ? (
+              <p className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: "#16a34a" }}><CheckCircle2 size={14} /> {poDone === "EXCEPTION" ? "Approved without a purchase order" : `Linked to ${poDone}`}. This invoice has left the Open Items invoice list.</p>
+            ) : (
+              <>
+                <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 6 }}>No purchase order is linked, so this invoice sits under Open Items. Pick the PO it belongs to.</p>
+                <div className="mt-2 flex flex-col">
+                  {cands.map((c) => (
+                    <label key={c.po} className="flex items-start gap-2" style={{ padding: "7px 0", borderBottom: "1px solid var(--border)", cursor: "pointer", fontSize: 12 }}>
+                      <input type="radio" name="po" checked={poPick === c.po} onChange={() => setPoPick(c.po)} style={{ marginTop: 3 }} />
+                      <span className="flex-1 min-w-0">
+                        <span className="flex justify-between gap-2"><span style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>{c.po}</span><span style={{ fontWeight: 600, color: c.match === "Exact" ? "#16a34a" : c.match === "Close" ? "#f59e0b" : "#888896" }}>{c.match} match</span></span>
+                        <span className="flex justify-between gap-2" style={{ color: "var(--muted-foreground)", fontSize: 11.5 }}><span>{fmtDate(c.date)}</span><span>{fmtInrFull(c.amount)}</span></span>
+                        <span style={{ color: "var(--muted-foreground)", fontSize: 11.5 }}>{c.note}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 mt-3 flex-wrap">
+                  <button onClick={() => linkPo(inv.id, poPick)} className="flex items-center gap-1.5" style={btn(true)}>Link {poPick}</button>
+                  <button onClick={() => linkPo(inv.id, "EXCEPTION")} style={btn(false)} title="Use for services or one-off sales that never had a PO">Approve without PO</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* review + post */}
         <div ref={reviewRef} className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>

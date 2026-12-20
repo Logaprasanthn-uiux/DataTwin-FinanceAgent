@@ -1,5 +1,5 @@
 import { getCustomer, getInvoices, getPayments, getPosting, getReconciliation, type Reconciliation } from "./arStore";
-import { getOnAccountRows } from "./openItems";
+import { getOnAccountRows, isNoPo, linkedPo } from "./openItems";
 import { CUSTOMERS } from "./seed";
 import type { ArCustomer, ArInvoice, PostingStatus, ReconStatus } from "./types";
 
@@ -46,14 +46,21 @@ const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >
 const MODES = ["RTGS", "NEFT", "UPI", "Cheque"] as const;
 const DAY = 86400000;
 
+/** TDS deducted by the customer on a part-payment (mock rule: 2%, on every third partly paid invoice). */
+export function tdsFor(inv: ArInvoice, received: number): number {
+  const part = received < inv.amount;
+  return part && hash(inv.id) % 3 === 0 ? Math.min(Math.round(inv.amount * 0.02), inv.amount - received) : 0;
+}
+
 function buildLine(inv: ArInvoice, net: number): InboxLine {
   const rec = getReconciliation(inv);
   const post = getPosting(inv);
   const h = hash(inv.id);
   const gross = inv.amount;
   const part = net < gross;
-  const tds = part && h % 3 === 0 ? Math.min(Math.round(gross * 0.02), gross - net) : 0;
-  const hasPo = Number(inv.id.slice(4)) % 3 !== 0;
+  const tds = tdsFor(inv, net);
+  const hasPo = !isNoPo(inv);
+  const poNo = linkedPo(inv);
   const n = Number(inv.id.slice(4));
   const locked = rec.documents.some((d) => d.passwordProtected);
   const adviceMissing = inv.recon === "Needs Review" && !locked && rec.matched.every((m) => m.kind === "Bank statement") && rec.matched.length > 0;
@@ -66,7 +73,7 @@ function buildLine(inv: ArInvoice, net: number): InboxLine {
 
   const linked: LinkedRecord[] = [
     hasPo
-      ? { label: "Purchase Order", ref: `PO-2026-${8000 + n}`, status: "Approved & fulfilled", tone: "ok", amount: gross, note: `Linked to ${inv.invoiceNo}`, date: inv.invoiceDate }
+      ? { label: "Purchase Order", ref: poNo && poNo !== "EXCEPTION" ? poNo : `PO-2026-${8000 + n}`, status: poNo === "EXCEPTION" ? "Approved without PO" : "Approved & fulfilled", tone: "ok", amount: gross, note: `Linked to ${inv.invoiceNo}`, date: inv.invoiceDate }
       : { label: "Purchase Order", ref: "Not linked", status: "No PO found", tone: "warn", note: "Invoice has no purchase order; it also appears under Open Items." },
     {
       label: "Bank Statement Line", ref: `STMT-LINE-${48000 + n}`, amount: net, date: inv.dueDate,
