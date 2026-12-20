@@ -497,5 +497,13 @@ export function addCreditNote(invoiceId: string, amount: number, reason: string)
   emit();
 }
 
+/** Cash from an Open Items receipt cleared against an invoice (mock: it simply becomes a payment on that invoice). */
+export function applyReceipt(invoiceId: string, amount: number, note: string) {
+  if (amount <= 0) return;
+  addedPayments.push({ id: `RC-${String(addedPayments.length + 1).padStart(4, "0")}`, invoiceId, date: iso(today()), amount, kind: "Payment", note });
+  allPayments = [...SEED_PAYMENTS, ...addedPayments];
+  emit();
+}
+
 export const customerOpenInvoices = (customerId: string) =>
   getInvoices().filter((i) => i.customerId === customerId && outstandingNow(i) > 0);

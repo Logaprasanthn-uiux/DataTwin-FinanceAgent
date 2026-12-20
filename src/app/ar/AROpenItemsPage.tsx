@@ -1,12 +1,13 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { Check } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
+import { useActivity } from "../contexts";
 import { arVersion, fmtDate, fmtInrFull, getPosting, subscribeAr, toOpenInvoice } from "./arStore";
 import { InvoiceDetail } from "./ARDrilldown";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
 import { PostingBadge, ReconBadge, Segmented } from "./arUi";
 import {
-  OPEN_TABS, RANGES, customerName, get26asRows, getBankRows, getOnAccountRows, getOpenInvoices, getTdsRows, inRange, isDone, markDone,
-  type InvoiceMode, type OpenTab, type RangeId,
+  OPEN_TABS, RANGES, bankDone, bankUnapplied, customerName, get26asRows, getBankRows, getOnAccountRows, getOpenInvoices, getTdsRows, inRange, isDone, markDone, onAccUnadjusted,
+  type BankRow, type InvoiceMode, type OnAccountRow, type OpenTab, type RangeId,
 } from "./openItems";
 
 const th: React.CSSProperties = {
@@ -25,6 +26,41 @@ function ActionBtn({ id, label, doneLabel }: { id: string; label: string; doneLa
     <button onClick={() => markDone(id)} className="rounded-lg px-3 py-1" style={{ fontSize: 12, fontWeight: 500, border: "none", background: "var(--foreground)", color: "var(--background)", cursor: "pointer" }}>
       {label}
     </button>
+  );
+}
+
+// Opens the AI panel (the Workbench) with this receipt as its context. Posting happens there, not in the table.
+function WorkbenchBtn({ type, id, status }: { type: "AR Receipt"; id: string; status: string }) {
+  const { openActivity, setActivePanel } = useActivity();
+  return (
+    <button
+      onClick={() => { openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: new Date().toISOString().slice(0, 10) }); setActivePanel("ai"); }}
+      title="Review this receipt and clear it against invoices in the Workbench"
+      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
+      style={{ fontSize: 12, fontWeight: 500, border: "1px solid var(--border)", background: "none", color: "var(--foreground)", cursor: "pointer" }}
+    >
+      <Sparkles size={12} /> Workbench
+    </button>
+  );
+}
+
+function Flag({ on, partial, label, pending }: { on: boolean; partial?: boolean; label: string; pending: string }) {
+  const c = on ? "#16a34a" : partial ? "#f59e0b" : "#888896";
+  return (
+    <span className="inline-flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: c }}>
+      {on ? <Check size={13} /> : <span style={{ width: 7, height: 7, borderRadius: 999, background: c, margin: "0 3px" }} />}
+      {on || partial ? label : pending}
+    </span>
+  );
+}
+
+function Progress({ done, total }: { done: number; total: number }) {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  return (
+    <span className="inline-flex flex-col gap-1" style={{ minWidth: 120 }}>
+      <span style={{ fontSize: 12, fontWeight: 600 }}>{fmtInrFull(done)} <span style={{ color: "var(--muted-foreground)", fontWeight: 400 }}>· {pct}%</span></span>
+      <span className="rounded-full overflow-hidden" style={{ height: 4, background: "var(--muted)" }}><span style={{ display: "block", width: `${pct}%`, height: "100%", background: pct >= 100 ? "#16a34a" : "#f59e0b" }} /></span>
+    </span>
   );
 }
 
@@ -51,22 +87,25 @@ function DataTable<R extends { id: string }>({ cols, rows, onRow, selectedId }: 
 }
 
 export function AROpenItemsPage() {
-  useSyncExternalStore(subscribeAr, arVersion, arVersion);
   useArHeaderActions();
   const [tab, setTab] = useState<OpenTab>("Bank");
   const [range, setRange] = useState<RangeId>("all");
   const [mode, setMode] = useState<InvoiceMode>("partial");
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false); // fully cash-applied / adjusted items leave Open Items unless asked for
 
-  const bank = useMemo(() => getBankRows().filter((r) => inRange(r.date, range)), [range]);
-  const onAcc = useMemo(() => getOnAccountRows().filter((r) => inRange(r.date, range)), [range]);
+  const ver = useSyncExternalStore(subscribeAr, arVersion, arVersion);
+  const bankAll = useMemo(() => getBankRows().filter((r) => inRange(r.date, range)), [range, ver]);
+  const onAccAll = useMemo(() => getOnAccountRows().filter((r) => inRange(r.date, range)), [range, ver]);
+  const bank = showDone ? bankAll : bankAll.filter((r) => !bankDone(r));
+  const onAcc = showDone ? onAccAll : onAccAll.filter((r) => onAccUnadjusted(r) > 0);
   const a26 = useMemo(() => get26asRows().filter((r) => inRange(r.date, range)), [range]);
   const tds = useMemo(() => getTdsRows().filter((r) => inRange(r.date, range)), [range]);
   const invoices = useMemo(() => getOpenInvoices(mode).filter((i) => inRange(i.invoiceDate, range)), [mode, range]);
   const selected = invoices.find((i) => i.id === invoiceId) ?? null;
 
   const counts: Record<OpenTab, number> = {
-    Bank: bank.length, "On Account": onAcc.length, Invoice: getOpenInvoices("partial").filter((i) => inRange(i.invoiceDate, range)).length + getOpenInvoices("none").filter((i) => inRange(i.invoiceDate, range)).length,
+    Bank: bankAll.filter((r) => !bankDone(r)).length, "On Account": onAccAll.filter((r) => onAccUnadjusted(r) > 0).length, Invoice: getOpenInvoices("partial").filter((i) => inRange(i.invoiceDate, range)).length + getOpenInvoices("none").filter((i) => inRange(i.invoiceDate, range)).length,
     "26AS": a26.length, TDS: tds.length,
   };
 
@@ -81,8 +120,19 @@ export function AROpenItemsPage() {
         <Segmented items={RANGES} value={range} onChange={(r) => { setRange(r); setInvoiceId(null); }} />
       </div>
 
+      {(tab === "Bank" || tab === "On Account") && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <Segmented<"open" | "all"> items={[{ id: "open", label: tab === "Bank" ? "Open receipts" : "Unadjusted" }, { id: "all", label: "All receipts" }]} value={showDone ? "all" : "open"} onChange={(v) => setShowDone(v === "all")} />
+          <p style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+            {tab === "Bank"
+              ? "Accounted = booked in SAP. Cash applied = cleared against invoices. A receipt leaves Open Items once both are done."
+              : "Received − TDS − Adjusted = Unadjusted. A receipt leaves Open Items once it is fully adjusted."}
+          </p>
+        </div>
+      )}
+
       {tab === "Bank" && (
-        <DataTable
+        <DataTable<BankRow>
           rows={bank}
           cols={[
             { label: "Context ID", mono: true, cell: (r) => r.contextId },
@@ -91,23 +141,27 @@ export function AROpenItemsPage() {
             { label: "Transaction Date", cell: (r) => fmtDate(r.date) },
             { label: "Description", cell: (r) => r.description },
             { label: "Credit", right: true, cell: (r) => <b>{fmtInrFull(r.credit)}</b> },
-            { label: "Action", cell: (r) => <ActionBtn id={r.id} label="Post to ERP" doneLabel="Posted" /> },
+            { label: "Processed", cell: (r) => <Progress done={r.applied} total={r.credit} /> },
+            { label: "Accounted", cell: (r) => <Flag on={r.accounted} label="Accounted" pending="Not accounted" /> },
+            { label: "Cash applied", cell: (r) => <Flag on={r.applied >= r.credit} partial={r.applied > 0} label={r.applied >= r.credit ? "Applied" : "Partly applied"} pending="Not applied" /> },
+            { label: "Action", cell: (r) => bankDone(r) ? <span className="inline-flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a", fontWeight: 600 }}><Check size={13} /> Done</span> : <WorkbenchBtn type="AR Receipt" id={r.contextId} status={r.accounted ? "Accounted" : "Not accounted"} /> },
           ]}
         />
       )}
 
       {tab === "On Account" && (
-        <DataTable
+        <DataTable<OnAccountRow>
           rows={onAcc}
           cols={[
             { label: "SAP Doc No.", mono: true, cell: (r) => r.sapDoc },
             { label: "Document Date", cell: (r) => fmtDate(r.date) },
             { label: "Customer", cell: (r) => r.customer },
-            { label: "Gross Amount", right: true, cell: (r) => fmtInrFull(r.gross) },
-            { label: "TDS Amount", right: true, cell: (r) => fmtInrFull(r.tds) },
-            { label: "Advance Adjusted", right: true, cell: (r) => fmtInrFull(r.advance) },
-            { label: "Net/Bank Amount", right: true, cell: (r) => <b>{fmtInrFull(r.net)}</b> },
-            { label: "Action", cell: (r) => <ActionBtn id={r.id} label="Post to ERP" doneLabel="Posted" /> },
+            { label: "Source", cell: (r) => r.source },
+            { label: "Received", right: true, cell: (r) => fmtInrFull(r.gross) },
+            { label: "TDS", right: true, cell: (r) => fmtInrFull(r.tds) },
+            { label: "Adjusted", right: true, cell: (r) => fmtInrFull(r.adjusted) },
+            { label: "Unadjusted", right: true, cell: (r) => <b style={{ color: onAccUnadjusted(r) > 0 ? "#f59e0b" : "#16a34a" }}>{fmtInrFull(onAccUnadjusted(r))}</b> },
+            { label: "Action", cell: (r) => onAccUnadjusted(r) === 0 ? <span className="inline-flex items-center gap-1" style={{ fontSize: 12, color: "#16a34a", fontWeight: 600 }}><Check size={13} /> Adjusted</span> : <WorkbenchBtn type="AR Receipt" id={r.sapDoc} status="On Account" /> },
           ]}
         />
       )}

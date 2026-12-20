@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUp, ArrowUpFromLine, CheckCircle2, FileSearch, FileText, Hand, Lock, Mail, Search, Send, ShieldCheck, Undo2 } from "lucide-react";
-import { arVersion, canPost, fmtDate, fmtInrFull, getCustomer, getInvoices, getReconciliation, postToErp, subscribeAr, toOpenInvoice } from "./arStore";
+import { ArrowUp, ArrowUpFromLine, CheckCircle2, FileSearch, FileText, Hand, Landmark, Lock, Mail, Search, Send, ShieldCheck, Undo2 } from "lucide-react";
+import { arVersion, canPost, customerOpenInvoices, fmtDate, fmtInrFull, getCustomer, getInvoices, getReconciliation, outstandingNow, postToErp, subscribeAr, toOpenInvoice } from "./arStore";
+import { accountBankReceipt, adjustOnAccount, bankByContext, bankUnapplied, clearBankReceipt, onAccBySap, onAccUnadjusted } from "./openItems";
 import { btn, Modal, useArPosting } from "./ARPosting";
 import { getInboxPayment, type InboxPayment } from "./inbox";
 import { PostingBadge, ReconBadge } from "./arUi";
@@ -330,6 +331,201 @@ function PaymentWorkbench({ p }: { p: InboxPayment }) {
           <div className="flex justify-end gap-2">
             <button onClick={() => setDlg(false)} style={btn(false)}>Cancel</button>
             <button onClick={() => { eligible.forEach((l) => postToErp(l.inv)); setDlg(false); setReviewed(false); }} style={btn(true)}>Confirm and post</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ---------- Workbench for a receipt from Open Items (Bank or On Account) ----------
+
+type ReceiptView = {
+  kind: "Bank" | "On Account";
+  id: string;
+  title: string;
+  customerId: string;
+  reference: string;
+  source: string;
+  amount: number; // what is left to clear
+  total: number;
+  accounted: boolean;
+  chips: string[];
+};
+
+function receiptView(key: string): ReceiptView | undefined {
+  const b = bankByContext(key);
+  if (b) {
+    const c = getCustomer(b.customerId);
+    return { kind: "Bank", id: b.id, title: c?.name ?? b.description, customerId: b.customerId, reference: b.ref, source: "Bank statement", amount: bankUnapplied(b), total: b.credit, accounted: b.accounted, chips: [b.accounted ? "Accounted" : "Not accounted", b.applied >= b.credit ? "Cash applied" : b.applied > 0 ? "Partly applied" : "Not applied"] };
+  }
+  const o = onAccBySap(key);
+  if (o) return { kind: "On Account", id: o.id, title: o.customer, customerId: o.customerId, reference: o.sapDoc, source: o.source, amount: onAccUnadjusted(o), total: o.gross, accounted: true, chips: ["On Account", onAccUnadjusted(o) === 0 ? "Fully adjusted" : "Unadjusted"] };
+  return undefined;
+}
+
+export function ARReceiptWorkbench({ receiptKey }: { receiptKey: string }) {
+  useSyncExternalStore(subscribeAr, arVersion, arVersion);
+  const r = receiptView(receiptKey);
+  if (!r) return <div className="p-4" style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>Receipt {receiptKey} was not found.</div>;
+  return <ReceiptWorkbench key={r.id} r={r} />;
+}
+
+function ReceiptWorkbench({ r }: { r: ReceiptView }) {
+  const cands = customerOpenInvoices(r.customerId).sort((a, b) => a.dueDate.localeCompare(b.dueDate)); // oldest due first
+  const [picked, setPicked] = useState<string[]>(() => cands.map((c) => c.id));
+  const [reviewed, setReviewed] = useState(false);
+  const [dlg, setDlg] = useState<"clear" | "account" | null>(null);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (msgs.length) endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs]);
+
+  // allocate oldest-first across the ticked invoices, up to what is left on the receipt
+  let left = r.amount;
+  const allocs = cands.filter((c) => picked.includes(c.id)).flatMap((c) => {
+    const take = Math.min(left, outstandingNow(c));
+    if (take <= 0) return [];
+    left -= take;
+    return [{ invoiceId: c.id, amount: take, inv: c }];
+  });
+  const allocTotal = allocs.reduce((s, a) => s + a.amount, 0);
+  const name = r.title;
+  const done = r.amount === 0 && r.accounted;
+  const canClear = allocs.length > 0 && reviewed && r.amount > 0;
+  const canAccount = !r.accounted && reviewed;
+
+  const advice = (() => {
+    if (done) return { tone: "ok", text: "This receipt is fully accounted and cash-applied. Nothing left to do." };
+    if (cands.length === 0) return { tone: "warn", text: r.accounted ? `No open invoice for ${name}. The receipt stays On Account until one is raised or the customer says what it covers.` : `No open invoice for ${name}. Post the receipt accounting only, so it is booked in SAP and waits On Account.` };
+    const rest = r.amount - Math.min(r.amount, cands.reduce((s, c) => s + outstandingNow(c), 0));
+    return { tone: "ok", text: `Recommended: post with clearing. ${fmtInrFull(allocTotal)} clears ${allocs.length} invoice${allocs.length === 1 ? "" : "s"} for ${name}, oldest due first${rest > 0 ? `; ${fmtInrFull(rest)} stays On Account` : ""}.${r.accounted ? "" : " The receipt is not accounted yet, and clearing does both in one step."}` };
+  })();
+  const toneColor = advice.tone === "ok" ? "#16a34a" : "#f59e0b";
+
+  const ask = (label: string, reply: string) => setMsgs((m) => [...m, { role: "user", text: label }, { role: "ai", text: reply }]);
+  const pills: Pill[] = [];
+  if (!done && cands.length > 0) pills.push({ id: "clear", label: "Post with clearing", icon: ArrowUpFromLine, run: () => (canClear ? setDlg("clear") : ask("Post with clearing", reviewed ? "Tick at least one invoice first." : "Review the invoices below and tick the confirmation first.")) });
+  if (!r.accounted) pills.push({ id: "acc", label: "Account receipt only", icon: Landmark, run: () => (canAccount ? setDlg("account") : ask("Account receipt only", "Tick the confirmation first. This books the receipt in SAP and leaves it On Account.")) });
+  pills.push({ id: "find", label: "Search AR Inbox", icon: Search, run: () => ask("Search AR Inbox", `Looking in the AR Inbox for a payment notice from ${name} that matches ${r.reference} (${fmtInrFull(r.total)}). The inbox only holds notices, so no email matched (mock).`) });
+  pills.push({ id: "why", label: r.source === "Bank statement" ? "Explain this receipt" : `Explain ${r.source}`, icon: FileText, run: () => ask("Explain this receipt", `${fmtInrFull(r.total)} from ${name}, source: ${r.source}. ${r.source === "Bank statement" ? "It is a bank credit." : "It was reported without an email, so it can be linked straight to an invoice here."} ${fmtInrFull(r.amount)} is still to clear.`) });
+  pills.push({ id: "mail", label: `Draft email to ${name.split(" ")[0]}`, icon: Mail, run: () => ask(`Draft email to ${name}`, `Subject: Payment ${r.reference} · ${fmtInrFull(r.total)}\n\nHello, we received ${fmtInrFull(r.total)} (${r.reference}). Please confirm which invoices it covers so we can allocate it. Thank you.`) });
+
+  const submit = () => {
+    const q = input.trim();
+    if (!q) return;
+    setInput("");
+    setMsgs((m) => [...m, { role: "user", text: q }, { role: "ai", text: /post|clear|erp/i.test(q) ? advice.text : `${name}: ${fmtInrFull(r.total)}, ${r.chips.join(", ")}. ${advice.text}` }]);
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
+        <div className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>
+          <div className="flex items-start justify-between gap-2">
+            <p style={{ fontSize: 13, fontWeight: 600 }}>{name}</p>
+            <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.08em", color: "#a16207", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 4, padding: "1px 6px" }}>PROTOTYPE</span>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>{r.kind} receipt {r.reference} · {r.source}</p>
+          <div className="flex gap-1.5 flex-wrap mt-2">{r.chips.map((c) => <span key={c} className="rounded-full px-2 py-0.5" style={{ fontSize: 11, fontWeight: 600, background: "var(--secondary)", color: "var(--foreground)" }}>{c}</span>)}</div>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            <div><p style={lbl}>Receipt</p><p style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2 }}>{fmtInrFull(r.total)}</p></div>
+            <div><p style={lbl}>Left to clear</p><p style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2 }}>{fmtInrFull(r.amount)}</p></div>
+          </div>
+          <p className="mt-3 rounded-lg px-3 py-2" style={{ fontSize: 12.5, lineHeight: 1.5, background: `${toneColor}12`, borderLeft: `3px solid ${toneColor}` }}>{advice.text}</p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {pills.map((pl) => {
+            const Icon = pl.icon;
+            return (
+              <button key={pl.id} onClick={pl.run} className="flex items-center gap-1.5 rounded-full" style={{ fontSize: 12, fontWeight: 500, padding: "6px 12px", color: "#4f6ef7", border: "1px solid rgba(79,110,247,0.5)", background: "none", cursor: "pointer" }}>
+                <Icon size={13} /> {pl.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {!done && (
+          <div className="rounded-xl p-3.5" style={{ border: "1px solid var(--border)", background: "var(--card)" }}>
+            <p style={lbl}>Clear against open invoices</p>
+            {cands.length === 0 ? (
+              <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 8 }}>No open invoice for this customer.</p>
+            ) : (
+              <div className="mt-2 flex flex-col">
+                {cands.map((c) => {
+                  const on = picked.includes(c.id);
+                  const a = allocs.find((x) => x.invoiceId === c.id);
+                  return (
+                    <label key={c.id} className="flex items-start gap-2" style={{ padding: "7px 0", borderBottom: "1px solid var(--border)", cursor: "pointer", fontSize: 12 }}>
+                      <input type="checkbox" checked={on} onChange={() => setPicked((p) => (on ? p.filter((x) => x !== c.id) : [...p, c.id]))} style={{ marginTop: 2 }} />
+                      <span className="flex-1 min-w-0">
+                        <span className="flex justify-between gap-2"><span style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>{c.invoiceNo}</span><span>Open {fmtInrFull(outstandingNow(c))}</span></span>
+                        <span className="flex justify-between gap-2" style={{ color: "var(--muted-foreground)", fontSize: 11.5 }}><span>Due {fmtDate(c.dueDate)}</span><span style={{ color: a ? "#16a34a" : undefined, fontWeight: a ? 600 : 400 }}>{a ? `Clears ${fmtInrFull(a.amount)}` : on ? "Receipt used up" : "Not selected"}</span></span>
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="flex justify-between" style={{ fontSize: 12, marginTop: 8 }}><span style={{ color: "var(--muted-foreground)" }}>Allocated</span><b>{fmtInrFull(allocTotal)} of {fmtInrFull(r.amount)}</b></p>
+              </div>
+            )}
+            <label className="flex items-start gap-2 mt-3" style={{ fontSize: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>I have reviewed the receipt and the invoices it will clear.</span>
+            </label>
+            <div className="flex items-center gap-2 mt-3 flex-wrap">
+              {cands.length > 0 && (
+                <button onClick={() => setDlg("clear")} disabled={!canClear} className="flex items-center gap-1.5" style={{ ...btn(true), opacity: canClear ? 1 : 0.4, cursor: canClear ? "pointer" : "not-allowed" }}>
+                  <ArrowUpFromLine size={13} /> Post with clearing
+                </button>
+              )}
+              {!r.accounted && (
+                <button onClick={() => setDlg("account")} disabled={!canAccount} className="flex items-center gap-1.5" style={{ ...btn(false), opacity: canAccount ? 1 : 0.4, cursor: canAccount ? "pointer" : "not-allowed" }}>
+                  <Landmark size={13} /> Account receipt only
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {done && <p className="flex items-center gap-1.5" style={{ fontSize: 12.5, color: "#16a34a" }}><CheckCircle2 size={14} /> Accounted and fully applied</p>}
+
+        {msgs.map((m, i) => (
+          <div key={i} className={m.role === "user" ? "self-end" : "self-start"} style={{ maxWidth: "88%" }}>
+            <p className="rounded-xl px-3 py-2" style={{ fontSize: 12.5, lineHeight: 1.5, whiteSpace: "pre-wrap", background: m.role === "user" ? "var(--foreground)" : "var(--secondary)", color: m.role === "user" ? "var(--background)" : "var(--foreground)" }}>{m.text}</p>
+          </div>
+        ))}
+        <div ref={endRef} />
+      </div>
+
+      <div className="flex items-center gap-2 px-4 py-3" style={{ borderTop: "1px solid var(--border)" }}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} placeholder="Ask about this receipt…" className="flex-1 rounded-lg px-3 py-2" style={{ fontSize: 13, border: "1px solid var(--border)", background: "var(--input-background)", color: "var(--foreground)" }} />
+        <button onClick={submit} aria-label="Send" className="flex items-center justify-center rounded-lg" style={{ width: 36, height: 36, border: "none", background: input.trim() ? "var(--foreground)" : "var(--secondary)", color: input.trim() ? "var(--background)" : "var(--muted-foreground)", cursor: "pointer" }}><ArrowUp size={15} /></button>
+      </div>
+
+      {dlg === "clear" && (
+        <Modal title="Post with clearing" onClose={() => setDlg(null)}>
+          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>{r.reference} is {r.accounted ? "already accounted; it will now be cleared" : "accounted in SAP and cleared"} against these invoices.</p>
+          <div>
+            {allocs.map((a) => (
+              <div key={a.invoiceId} className="flex justify-between" style={{ fontSize: 12.5, padding: "5px 0", borderBottom: "1px solid var(--border)" }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>{a.inv.invoiceNo}</span><b>{fmtInrFull(a.amount)}</b>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-between" style={{ fontSize: 13 }}><span>Total cleared</span><b>{fmtInrFull(allocTotal)}</b></div>
+          {r.amount - allocTotal > 0 && <p style={{ fontSize: 12, color: "#f59e0b" }}>{fmtInrFull(r.amount - allocTotal)} stays {r.kind === "Bank" ? "on the receipt (not cash-applied)" : "unadjusted"}.</p>}
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setDlg(null)} style={btn(false)}>Cancel</button>
+            <button onClick={() => { const al = allocs.map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })); if (r.kind === "Bank") clearBankReceipt(r.id, al); else adjustOnAccount(r.id, al); setDlg(null); setReviewed(false); }} style={btn(true)}>Confirm and post</button>
+          </div>
+        </Modal>
+      )}
+      {dlg === "account" && (
+        <Modal title="Account receipt only" onClose={() => setDlg(null)}>
+          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>{r.reference} ({fmtInrFull(r.total)}) is booked in SAP and waits On Account. No invoice is cleared.</p>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setDlg(null)} style={btn(false)}>Cancel</button>
+            <button onClick={() => { accountBankReceipt(r.id); setDlg(null); setReviewed(false); }} style={btn(true)}>Confirm and post</button>
           </div>
         </Modal>
       )}

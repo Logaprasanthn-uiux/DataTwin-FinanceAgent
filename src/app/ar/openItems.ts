@@ -1,5 +1,5 @@
 import { CUSTOMERS, iso, today } from "./seed";
-import { getInvoices, getCustomer, getInvoicePayments, notifyAr, outstandingNow } from "./arStore";
+import { applyReceipt, getInvoices, getCustomer, getInvoicePayments, notifyAr, outstandingNow } from "./arStore";
 import type { ArInvoice } from "./types";
 
 // Open Items: things that did not match an invoice or PO automatically.
@@ -26,8 +26,9 @@ export function inRange(dateIso: string, range: RangeId): boolean {
   return dateIso >= iso(new Date(Date.UTC(y, m - 1, 1))) && dateIso <= iso(new Date(Date.UTC(y, m, 0)));
 }
 
-export interface BankRow { id: string; contextId: string; sapDoc: string; ref: string; date: string; description: string; credit: number }
-export interface OnAccountRow { id: string; sapDoc: string; date: string; customer: string; gross: number; tds: number; advance: number; net: number }
+export interface BankRow { id: string; contextId: string; customerId: string; sapDoc: string; ref: string; date: string; description: string; credit: number; accounted: boolean; applied: number }
+export type ReceiptSource = "Bank statement" | "SAP journal" | "SMS alert";
+export interface OnAccountRow { id: string; sapDoc: string; date: string; customer: string; customerId: string; source: ReceiptSource; gross: number; tds: number; advance: number; net: number; adjusted: number }
 export interface A26Row { id: string; contextId: string; date: string; ref: string; deductor: string; tan: string; section: string; booked: boolean; bookingDate?: string }
 export interface TdsRow { id: string; contextId: string; certNo: string; deductor: string; tan: string; section: string; date: string; paid: number; deducted: number; deposited: number }
 
@@ -46,7 +47,15 @@ function build() {
   for (let i = 0; i < 26; i++) {
     const age = Math.floor(rnd() * rnd() * 75);
     const c = CUSTOMERS[Math.floor(rnd() * CUSTOMERS.length)];
-    bank.push({ id: `BK${i + 1}`, contextId: `CTX-B${String(3000 + i)}`, sapDoc: i % 3 === 0 ? "—" : `SAP-${480000 + i * 7}`, ref: `UTR${String(300000000 + Math.floor(rnd() * 600000000))}`, date: day(age), description: `NEFT CR ${c.name.toUpperCase()}`, credit: amt(20000, 900000) });
+    const ref = `UTR${String(300000000 + Math.floor(rnd() * 600000000))}`;
+    const credit = amt(20000, 900000);
+    // How far each receipt got: 0 untouched, 1 accounted only, 2 partly cash-applied, 3 fully done (cleared).
+    const stage = i % 4 === 0 ? 3 : i % 4 === 1 ? 1 : i % 4 === 2 ? 2 : 0;
+    bank.push({
+      id: `BK${i + 1}`, contextId: `CTX-B${String(3000 + i)}`, customerId: c.id,
+      sapDoc: stage === 0 ? "—" : `SAP-${480000 + i * 7}`, ref, date: day(age), description: `NEFT CR ${c.name.toUpperCase()}`, credit,
+      accounted: stage > 0, applied: stage === 3 ? credit : stage === 2 ? Math.round((credit * (0.35 + (i % 5) * 0.1)) / 100) * 100 : 0,
+    });
   }
   for (let i = 0; i < 16; i++) {
     const age = Math.floor(rnd() * rnd() * 80);
@@ -54,7 +63,11 @@ function build() {
     const gross = amt(50000, 800000);
     const t = Math.round(gross * 0.02);
     const adv = rnd() < 0.3 ? Math.round(gross * 0.1) : 0;
-    onAccount.push({ id: `OA${i + 1}`, sapDoc: `SAP-${510000 + i * 11}`, date: day(age), customer: c.name, gross, tds: t, advance: adv, net: gross - t - adv });
+    const net = gross - t - adv;
+    // part of some receipts is already adjusted against invoices; a few are fully adjusted
+    const adjusted = adv + (i % 7 === 0 ? net : i % 5 === 0 ? Math.round((net * 0.5) / 100) * 100 : 0);
+    const source: ReceiptSource = i % 3 === 0 ? "SAP journal" : i % 3 === 1 ? "Bank statement" : "SMS alert";
+    onAccount.push({ id: `OA${i + 1}`, sapDoc: `SAP-${510000 + i * 11}`, date: day(age), customer: c.name, customerId: c.id, source, gross, tds: t, advance: adv, net, adjusted: Math.min(adjusted, gross - t) });
   }
   for (let i = 0; i < 22; i++) {
     const age = Math.floor(rnd() * rnd() * 90);
@@ -72,8 +85,41 @@ function build() {
   return { bank, onAccount, a26, tds };
 }
 const data = build();
-export const getBankRows = () => data.bank;
-export const getOnAccountRows = () => data.onAccount;
+// What the user has done from the Workbench this session, on top of the seed.
+const bankState = new Map<string, { accounted: boolean; applied: number; sapDoc?: string }>();
+const onAccState = new Map<string, number>(); // extra amount adjusted
+export const getBankRows = (): BankRow[] => data.bank.map((r) => { const o = bankState.get(r.id); return o ? { ...r, accounted: o.accounted, applied: o.applied, sapDoc: o.sapDoc ?? r.sapDoc } : r; });
+export const getOnAccountRows = (): OnAccountRow[] => data.onAccount.map((r) => { const x = onAccState.get(r.id) ?? 0; return x ? { ...r, adjusted: Math.min(r.gross - r.tds, r.adjusted + x) } : r; });
+export const bankUnapplied = (r: BankRow) => Math.max(0, r.credit - r.applied);
+export const bankDone = (r: BankRow) => r.accounted && r.applied >= r.credit;
+export const onAccUnadjusted = (r: OnAccountRow) => Math.max(0, r.gross - r.tds - r.adjusted);
+export const bankByContext = (ctx: string) => getBankRows().find((r) => r.contextId === ctx);
+export const onAccBySap = (doc: string) => getOnAccountRows().find((r) => r.sapDoc === doc);
+
+export interface Allocation { invoiceId: string; amount: number }
+/** Receipt accounting only: the receipt is booked in SAP and waits On Account. */
+export function accountBankReceipt(id: string) {
+  const r = getBankRows().find((x) => x.id === id);
+  if (!r || r.accounted) return;
+  bankState.set(id, { accounted: true, applied: r.applied, sapDoc: `SAP-${490000 + Number(id.slice(2)) * 13}` });
+  notifyAr();
+}
+/** Post with clearing: receipt accounting and clearing against invoices in one step. */
+export function clearBankReceipt(id: string, allocs: Allocation[]) {
+  const r = getBankRows().find((x) => x.id === id);
+  if (!r) return;
+  const total = allocs.reduce((t, a) => t + a.amount, 0);
+  allocs.forEach((a) => applyReceipt(a.invoiceId, a.amount, `Cleared from bank receipt ${r.ref}`));
+  bankState.set(id, { accounted: true, applied: Math.min(r.credit, r.applied + total), sapDoc: r.sapDoc !== "—" ? r.sapDoc : `SAP-${490000 + Number(id.slice(2)) * 13}` });
+  notifyAr();
+}
+export function adjustOnAccount(id: string, allocs: Allocation[]) {
+  const r = getOnAccountRows().find((x) => x.id === id);
+  if (!r) return;
+  allocs.forEach((a) => applyReceipt(a.invoiceId, a.amount, `Adjusted from On Account ${r.sapDoc}`));
+  onAccState.set(id, (onAccState.get(id) ?? 0) + allocs.reduce((t, a) => t + a.amount, 0));
+  notifyAr();
+}
 export const get26asRows = () => data.a26;
 export const getTdsRows = () => data.tds;
 
