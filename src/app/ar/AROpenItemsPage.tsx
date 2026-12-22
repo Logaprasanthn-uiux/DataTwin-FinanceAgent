@@ -1,10 +1,10 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { Check, Sparkles } from "lucide-react";
-import { useActivity } from "../contexts";
 import { arVersion, fmtDate, fmtInrFull, getInvoicePayments, outstandingNow, subscribeAr, toOpenInvoice } from "./arStore";
 import { tdsFor } from "./inbox";
 import type { ArInvoice } from "./types";
 import { InvoiceDetail } from "./ARDrilldown";
+import { OpenWorkbenchButton } from "./ARPosting";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
 import { AR_COLORS, ReconBadge, Segmented } from "./arUi";
 import {
@@ -22,16 +22,11 @@ const mono: React.CSSProperties = { fontFamily: "var(--font-mono)", fontSize: 12
 
 // Opens the AI panel (the Workbench) with this receipt as its context. Posting happens there, not in the table.
 function WorkbenchBtn({ type, id, status }: { type: "AR Receipt" | "AR Tax" | "AR Invoice"; id: string; status: string }) {
-  const { openActivity, setActivePanel } = useActivity();
   return (
-    <button
-      onClick={() => { openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: new Date().toISOString().slice(0, 10) }); setActivePanel("ai"); }}
+    <OpenWorkbenchButton
+      type={type} id={id} status={status} variant="small" label="Workbench"
       title={type === "AR Tax" ? "Review this tax record and book it in the Workbench" : type === "AR Invoice" ? "Find and link the purchase order in the Workbench" : "Review this receipt and clear it against invoices in the Workbench"}
-      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
-      style={{ fontSize: 12, fontWeight: 500, border: "1px solid var(--border)", background: "none", color: "var(--foreground)", cursor: "pointer" }}
-    >
-      <Sparkles size={12} /> Workbench
-    </button>
+    />
   );
 }
 

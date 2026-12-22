@@ -28,22 +28,44 @@ export const btn = (primary: boolean, danger = false): React.CSSProperties => ({
   color: primary ? (danger ? "#fff" : "var(--background)") : "var(--foreground)",
 });
 
-// Opens the AI workspace (docked left or right, the user's choice) with this invoice as its context.
-export function useGoToWorkbench(inv: ArInvoice) {
-  const { openActivity, setActivePanel } = useActivity();
-  return () => {
-    openActivity({ type: "AR Invoice", id: inv.invoiceNo, status: inv.recon, createdBy: "Alex Johnson", createdDate: inv.invoiceDate });
+// The Workbench is the AI panel with one AR record as its context. isOpen is true while that exact record is showing.
+export type WbType = "AR Invoice" | "AR Payment" | "AR Receipt" | "AR Tax";
+export function useWorkbenchLauncher(type: WbType, id: string, status: string, createdDate?: string) {
+  const { openActivity, setActivePanel, activePanel, activeRecord } = useActivity();
+  const isOpen = activePanel === "ai" && activeRecord?.type === type && activeRecord?.id === id;
+  const open = () => {
+    if (isOpen) return;
+    openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: createdDate ?? new Date().toISOString().slice(0, 10) });
     setActivePanel("ai"); // openActivity opens the activity panel; the workbench lives in the AI panel
   };
+  return { open, isOpen };
 }
 
-export function GoToWorkbenchButton({ inv, compact }: { inv: ArInvoice; compact?: boolean }) {
-  const go = useGoToWorkbench(inv);
+// "Open Workbench" button. Once the record is open in the panel the button fades out and stops responding.
+export function OpenWorkbenchButton({ type, id, status, createdDate, label = "Open Workbench", variant = "solid", title }: {
+  type: WbType; id: string; status: string; createdDate?: string; label?: string; variant?: "solid" | "outline" | "small"; title?: string;
+}) {
+  const { open, isOpen } = useWorkbenchLauncher(type, id, status, createdDate);
+  const base: React.CSSProperties =
+    variant === "solid" ? btn(true)
+    : variant === "outline" ? { ...btn(false), padding: "7px 12px" }
+    : { fontSize: 12, fontWeight: 500, borderRadius: 8, padding: "4px 12px", cursor: "pointer", border: "1px solid var(--border)", background: "none", color: "var(--foreground)" };
   return (
-    <button onClick={go} className="flex items-center gap-1.5" style={btn(true)} title="Open this invoice in the Workbench (AI panel)">
-      <Sparkles size={13} /> {compact ? "Workbench" : "Go to Workbench"}
+    <button
+      onClick={(e) => { e.stopPropagation(); open(); }}
+      disabled={isOpen}
+      aria-disabled={isOpen}
+      title={isOpen ? "Already open in the Workbench" : title ?? "Open this record in the Workbench (AI panel)"}
+      className="inline-flex items-center gap-1.5"
+      style={{ ...base, transition: "opacity .2s", opacity: isOpen ? 0.4 : 1, cursor: isOpen ? "default" : "pointer", pointerEvents: isOpen ? "none" : undefined }}
+    >
+      <Sparkles size={13} /> {label}
     </button>
   );
+}
+
+export function GoToWorkbenchButton({ inv }: { inv: ArInvoice }) {
+  return <OpenWorkbenchButton type="AR Invoice" id={inv.invoiceNo} status={inv.recon} createdDate={inv.invoiceDate} />;
 }
 
 // ERP posting status inside the invoice detail. Posting itself happens in the Workbench.

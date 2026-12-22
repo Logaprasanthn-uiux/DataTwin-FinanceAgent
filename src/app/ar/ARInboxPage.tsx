@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlarmClock, BookOpen, CalendarClock, Check, ChevronRight, Copy, Eye, FileText, Inbox, Landmark, Layers, Paperclip, Percent, Search, ShoppingCart, SlidersHorizontal, Sparkles, TriangleAlert, X } from "lucide-react";
-import { useActivity } from "../contexts";
 import { arVersion, canPost, fmtDate, fmtInr, fmtInrFull, getPosting, subscribeAr } from "./arStore";
 import { ARFormHost, useArHeaderActions } from "./ARForms";
+import { OpenWorkbenchButton } from "./ARPosting";
 import { fmtReceived, getInboxPayments, type InboxBucket, type InboxLine, type InboxPayment, type LinkedRecord } from "./inbox";
 import { AR_COLORS, Pill, PostingBadge, ReconBadge, SectionCard, Segmented } from "./arUi";
 import { iso, today } from "./seed";
@@ -71,14 +71,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <div style={{ fontSize: 13, marginTop: 3, color: "var(--foreground)" }}>{children}</div>
     </div>
   );
-}
-
-function useWorkbench() {
-  const { openActivity, setActivePanel } = useActivity();
-  return (type: "AR Payment" | "AR Invoice", id: string, status: string) => {
-    openActivity({ type, id, status, createdBy: "Alex Johnson", createdDate: new Date().toISOString().slice(0, 10) });
-    setActivePanel("ai"); // the Workbench is the AI panel with this record as its context
-  };
 }
 
 // ---------- left: the inbox ----------
@@ -181,7 +173,7 @@ function TraceChain({ l }: { l: InboxLine }) {
   );
 }
 
-function InvoiceRows({ l, open, onToggle, onWorkbench }: { l: InboxLine; open: boolean; onToggle: () => void; onWorkbench: () => void }) {
+function InvoiceRows({ l, open, onToggle }: { l: InboxLine; open: boolean; onToggle: () => void }) {
   return (
     <>
       <tr className="cursor-pointer hover:bg-secondary/60" style={{ background: open ? "var(--accent)" : undefined }} onClick={onToggle} aria-expanded={open} title={open ? "Hide the trace" : "Show the trace of linked records"}>
@@ -203,7 +195,7 @@ function InvoiceRows({ l, open, onToggle, onWorkbench }: { l: InboxLine; open: b
             <div className="flex flex-col gap-3" style={{ padding: "14px 16px 16px 36px", whiteSpace: "normal" }}>
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <p style={{ fontSize: 12.5, maxWidth: 520 }}><b>Match result:</b> {l.rule}{l.tds > 0 && <> · TDS {fmtInrFull(l.tds)} deducted by the customer</>}</p>
-                <button onClick={(e) => { e.stopPropagation(); onWorkbench(); }} className="flex items-center gap-1.5" style={outlineBtn}><Sparkles size={13} /> Open invoice in Workbench</button>
+                <OpenWorkbenchButton type="AR Invoice" id={l.inv.invoiceNo} status={l.inv.recon} variant="outline" label="Open invoice in Workbench" />
               </div>
               <TraceChain l={l} />
             </div>
@@ -253,7 +245,6 @@ function AdviceViewer({ p, onClose }: { p: InboxPayment; onClose: () => void }) 
 
 function PaymentDetail({ p }: { p: InboxPayment }) {
   useSyncExternalStore(subscribeAr, arVersion, arVersion);
-  const openWb = useWorkbench();
   const { date, time } = fmtReceived(p.receivedAt);
   const [open, setOpen] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
@@ -314,7 +305,7 @@ function PaymentDetail({ p }: { p: InboxPayment }) {
           <Field label="SAP document">{p.sapDoc ?? "—"}</Field>
         </div>
         <div className="flex items-center gap-2 flex-wrap" style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
-          <button onClick={() => openWb("AR Payment", p.id, p.status)} className="flex items-center gap-1.5" style={solidBtn}><Sparkles size={13} /> Go to Workbench</button>
+          <OpenWorkbenchButton type="AR Payment" id={p.id} status={p.status} />
           <button onClick={() => setViewing(true)} className="flex items-center gap-1.5" style={outlineBtn} title="Open the remittance advice"><Eye size={13} /> View remittance advice</button>
           <span className="flex items-center gap-1.5" style={{ fontSize: 11.5, color: "var(--muted-foreground)" }}><FileText size={12} /> {p.attachment.name} · {p.attachment.kb} KB</span>
         </div>
@@ -355,7 +346,7 @@ function PaymentDetail({ p }: { p: InboxPayment }) {
               </thead>
               <tbody>
                 {p.lines.map((l) => (
-                  <InvoiceRows key={l.inv.id} l={l} open={open.includes(l.inv.id)} onToggle={() => setOpen((o) => (o.includes(l.inv.id) ? o.filter((x) => x !== l.inv.id) : [...o, l.inv.id]))} onWorkbench={() => openWb("AR Invoice", l.inv.invoiceNo, l.inv.recon)} />
+                  <InvoiceRows key={l.inv.id} l={l} open={open.includes(l.inv.id)} onToggle={() => setOpen((o) => (o.includes(l.inv.id) ? o.filter((x) => x !== l.inv.id) : [...o, l.inv.id]))} />
                 ))}
               </tbody>
             </table>
