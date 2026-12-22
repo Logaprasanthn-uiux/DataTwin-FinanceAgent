@@ -53,7 +53,7 @@ const operationsNav = [
 
 const arNav = [
   { label: "Overview", key: "AR Overview" },
-  { label: "AR Inbox", key: "AR Inbox" },
+  { label: "AR WorkBench", key: "AR Inbox" },
   { label: "Open Items", key: "AR Open Items" },
 ];
 

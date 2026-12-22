@@ -87,7 +87,7 @@ const pageTitles: Record<string, string> = {
   RFQ: "RFQ",
   "Accounts Payable": "Accounts Payable",
   "AR Overview": "Overview",
-  "AR Inbox": "AR Inbox",
+  "AR Inbox": "AR WorkBench",
   "AR Open Items": "Open Items",
   Customer: "Customer",
   Cockpit: "Financial Statement Close Process",
